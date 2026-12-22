@@ -34,6 +34,7 @@ object Alarms {
     fun setNext(c: Context) = setAt(c, Store(c).nextRun())
 
     fun cancel(c: Context) {
+        Store(c).retryAt = 0
         c.getSystemService(AlarmManager::class.java).cancel(intent(c))
         c.getSystemService(JobScheduler::class.java).cancel(NETWORK_JOB)
     }

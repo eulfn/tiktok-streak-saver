@@ -56,8 +56,15 @@ class Store(context: Context) {
         get() = Dates.fromTicks(prefs.getLong("last_run", 0))
         set(v) = edit { putLong("last_run", Dates.toTicks(v)) }
 
-    fun nextRun(now: Long = System.currentTimeMillis()) = Schedule.next(now, lastRun, intervalHours, fixedTime, hour, minute)
-    fun due(now: Long = System.currentTimeMillis()) = friends().filter { it.enabled && it.target.isNotBlank() && Schedule.due(now, it.lastSent, intervalHours) }
+    /** Time of a pending retry, 0 when none. */
+    var retryAt: Long
+        get() = prefs.getLong("retry_at", 0)
+        set(v) = edit { putLong("retry_at", v) }
+    fun nextRun(now: Long = System.currentTimeMillis()): Long {
+        val start = Schedule.cycleStart(lastRun, friends().filter { it.enabled }.map { it.lastSent }, intervalHours)
+        return Schedule.next(now, start, intervalHours, fixedTime, hour, minute, retryAt = retryAt)
+    }
+    fun due(now: Long = System.currentTimeMillis()) = friends().filter { it.enabled && it.target.isNotBlank() && Schedule.due(now, it.lastSent, intervalHours, fixedTime, hour, minute) }
 
     // ── Per-day counters ──
     private fun today() = Calendar.getInstance().run { "${get(Calendar.YEAR)}-${get(Calendar.DAY_OF_YEAR)}" }

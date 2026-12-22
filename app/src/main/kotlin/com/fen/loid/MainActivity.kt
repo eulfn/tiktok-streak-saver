@@ -71,6 +71,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (store.scheduled && !StreakService.running) Alarms.setNext(this)   // a force stop wipes alarms
         StreakService.listener = { main.removeCallbacks(refresh); main.post(refresh) }
         show(tab, keepScroll = true)
     }
@@ -286,7 +287,7 @@ class MainActivity : Activity() {
             })
         })
         addFull(button("Check for updates", R.color.text) { checkForUpdate(quiet = false) })
-        addFull(muted("Feener ${BuildConfig.VERSION_NAME}").apply { gravity = Gravity.CENTER })
+        addFull(muted("Feener ${BuildConfig.VERSION_NAME}\nOriginal app by Jon2G (github.com/Jon2G)\nMaintained by @eulfen on TikTok").apply { gravity = Gravity.CENTER })
     }
 
     private fun logIn() = startActivity(Intent(this, LoginActivity::class.java))

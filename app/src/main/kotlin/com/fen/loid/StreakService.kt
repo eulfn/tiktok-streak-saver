@@ -191,15 +191,16 @@ class StreakService : Service() {
         store.lastRun = now   // always, or an empty run would be rescheduled every minute
 
         var note = ""
+        store.retryAt = 0
         if (store.scheduled) {
             if (retryUseful && store.countRetry().also { note = " Retry $it of ${Schedule.MAX_RETRIES_PER_DAY} in 1 hour." } <= Schedule.MAX_RETRIES_PER_DAY) {
-                Alarms.setAt(this, now + Schedule.HOUR)
+                store.retryAt = now + Schedule.HOUR
                 if (error == OFFLINE) Alarms.retryWhenOnline(this)
             } else {
                 note = ""
                 if (run.ok) store.resetRetries()
-                Alarms.setNext(this)
             }
+            Alarms.setNext(this)
         }
         val text = when {
             total == 0 && error.isEmpty() -> "Everyone was already messaged"

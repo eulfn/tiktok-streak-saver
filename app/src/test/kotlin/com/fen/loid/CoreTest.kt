@@ -55,6 +55,33 @@ class CoreTest {
         assertEquals(23 * hour, Schedule.next(at("2026-03-28 08:00"), 0, 23, true, 8, 0, berlin) - at("2026-03-28 08:00"))
     }
 
+    @Test fun `a pending retry survives a reboot`() {
+        val failed = at("2026-05-15 09:00")
+        assertEquals(failed + hour, Schedule.next(failed + 60_000, failed, 23, false, 0, 0, retryAt = failed + hour))
+        assertEquals(failed + 5 * hour + 60_000, Schedule.next(failed + 5 * hour, failed, 23, false, 0, 0, retryAt = failed + hour)) // off when it was due
+        assertEquals(failed + 23 * hour, Schedule.next(failed, failed, 23, false, 0, 0, retryAt = failed + 500 * hour)) // clock set back
+    }
+
+    @Test fun `retries for one friend do not push the others past 24 hours`() {
+        val first = at("2026-05-15 09:00")
+        val start = Schedule.cycleStart(first + 3 * hour, listOf(first, first + 60_000, first + 3 * hour, first - 90 * hour, 0), 23)
+        assertEquals(first + 23 * hour, Schedule.next(first + 3 * hour, start, 23, false, 0, 0))
+        assertEquals(first, Schedule.cycleStart(first, listOf(first - 90 * hour), 23)) // a friend who is never found must not cause a loop
+    }
+
+    @Test fun `a fixed time missed while the phone was off is caught up`() {
+        val sent = at("2026-05-14 21:33")
+        val boot = at("2026-05-15 21:40")
+        assertEquals(boot + 60_000, Schedule.next(boot, sent, 23, true, 21, 30))
+        assertEquals(at("2026-05-15 21:30"), Schedule.next(at("2026-05-15 10:00"), sent, 23, true, 21, 30)) // not missed yet
+    }
+
+    @Test fun `an evening manual run does not cancel the next morning's fixed run`() {
+        val sent = at("2026-05-14 21:00")
+        assertTrue(Schedule.due(at("2026-05-15 08:00"), sent, 23, true, 8, 0))
+        for (h in 1..3) assertFalse(Schedule.due(at("2026-05-15 08:00") + h * hour, at("2026-05-15 08:01"), 23, true, 8, 0))
+    }
+
     @Test fun `reads friends saved by 4x`() {
         val f = Friend.listFrom("""[ { "Id": "a1", "Username": "some.one", "DisplayName": "Some One", "IsEnabled": true, "LastMessageSent": "2026-05-15T04:01:22.1234567+07:00",
             "SuccessCount": 12, "FailureCount": 1, "ConsecutiveFailures": 0, "IsGroup": false }, { "Id": "g", "Username": "", "DisplayName": "Fam", "IsEnabled": false, "LastMessageSent": null, "IsGroup": true } ]""")

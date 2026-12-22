@@ -8,21 +8,37 @@ object Schedule {
     const val HOUR = 3_600_000L
     const val MAX_RETRIES_PER_DAY = 3
 
-    fun next(now: Long, lastRun: Long, intervalHours: Int, fixed: Boolean, hour: Int, minute: Int, zone: TimeZone = TimeZone.getDefault()): Long {
+    fun next(now: Long, lastRun: Long, intervalHours: Int, fixed: Boolean, hour: Int, minute: Int, zone: TimeZone = TimeZone.getDefault(), retryAt: Long = 0): Long {
+        val soon = now + 60_000
+        // A pending retry outlives a reboot. One far in the future means the clock was set back.
+        if (retryAt > 0 && retryAt < now + 2 * HOUR) return maxOf(retryAt, soon)
         if (fixed) {
-            val c = Calendar.getInstance(zone)
-            c.timeInMillis = now
-            c.set(Calendar.HOUR_OF_DAY, hour); c.set(Calendar.MINUTE, minute); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
-            if (c.timeInMillis <= now) c.add(Calendar.DAY_OF_MONTH, 1)
-            return c.timeInMillis
+            val next = nextFixed(now, hour, minute, zone)
+            return if (lastRun in 1..now && tooFar(now, lastRun, next)) soon else next   // the phone was off at the set time
         }
         if (lastRun <= 0 || lastRun > now) return now + intervalHours * HOUR
-        return maxOf(lastRun + intervalHours * HOUR, now + 60_000)
+        return maxOf(lastRun + intervalHours * HOUR, soon)
     }
+
+    private fun nextFixed(now: Long, hour: Int, minute: Int, zone: TimeZone): Long {
+        val c = Calendar.getInstance(zone)
+        c.timeInMillis = now
+        c.set(Calendar.HOUR_OF_DAY, hour); c.set(Calendar.MINUTE, minute); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+        if (c.timeInMillis <= now) c.add(Calendar.DAY_OF_MONTH, 1)
+        return c.timeInMillis
+    }
+
+    /** Waiting for the next fixed time would break the streak. 4 h keeps the hourly retries from sending twice, 25 h allows for daylight saving. */
+    private fun tooFar(now: Long, last: Long, nextFixed: Long) = now - last >= 4 * HOUR && nextFixed - last > 25 * HOUR
+
+    /** When the current cycle's first friend was messaged. Counting from the last run instead would let retries push everyone past 24 h. */
+    fun cycleStart(lastRun: Long, lastSent: List<Long>, intervalHours: Int) =
+        minOf(lastRun, lastSent.filter { it > lastRun - intervalHours * HOUR / 2 }.minOrNull() ?: lastRun)
 
     /**
      * Whether a friend still needs a message. Uses elapsed time, not the calendar date: with a 23 h cycle a run at
      * 00:20 is followed by one at 23:20 the same day, and skipping that one would leave a 46 h gap.
      */
-    fun due(now: Long, lastSent: Long, intervalHours: Int) = lastSent <= 0 || lastSent > now || now - lastSent >= intervalHours * HOUR / 2
+    fun due(now: Long, lastSent: Long, intervalHours: Int, fixed: Boolean = false, hour: Int = 0, minute: Int = 0, zone: TimeZone = TimeZone.getDefault()) =
+        lastSent <= 0 || lastSent > now || now - lastSent >= intervalHours * HOUR / 2 || fixed && tooFar(now, lastSent, nextFixed(now, hour, minute, zone))
 }
