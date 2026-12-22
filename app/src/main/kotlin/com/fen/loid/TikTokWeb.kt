@@ -18,6 +18,7 @@ object TikTokWeb {
 
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context, background: Boolean, onPage: (String) -> Unit, onCrash: () -> Unit) = WebView(context).apply {
+        if (BuildConfig.DRY_RUN) WebView.setWebContentsDebuggingEnabled(true)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.userAgentString = Store(context).userAgent

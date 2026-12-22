@@ -4,13 +4,14 @@
 set -euo pipefail
 pkg=com.fen.loid.bench; label=${1:?label, for example maui or native}; runs=${2:-3}
 out="$(dirname "$0")/results.csv"
-sh() { adb shell "$@" | tr -d '\r'; }
+sh() { adb shell "$@" </dev/null | tr -d '\r'; }
 median() { sort -n | awk '{a[NR]=$1} END {print a[int((NR+1)/2)]}'; }
 save() { echo "$label,$1,$2" | tee -a "$out"; }
 sh pm path $pkg >/dev/null || { echo "$pkg is not installed"; exit 1; }
+sh pm grant $pkg android.permission.POST_NOTIFICATIONS 2>/dev/null || true   # its popup would cover the app
 activity=$(sh cmd package resolve-activity --brief $pkg | tail -1)
 # CPU ticks used so far by the app process
-ticks() { sh "cat /proc/$(sh pidof $pkg | cut -d' ' -f1)/stat" | sed 's/.*) //' | awk '{print $12+$13}'; }
+ticks() { local p; p=$(sh pidof $pkg | cut -d' ' -f1); [ -n "$p" ] || { echo "$pkg is not running" >&2; return 1; }; sh cat "/proc/$p/stat" | sed 's/.*) //' | awk '{print $12+$13}'; }
 pss() { sh dumpsys meminfo "$1" | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL /{print $2; exit}'; }
 
 save apk_bytes "$(sh stat -c %s "$(sh pm path $pkg | head -1 | cut -d: -f2)")"

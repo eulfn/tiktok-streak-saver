@@ -1,162 +1,87 @@
 # Feener
 
-> **Before installing, read the [known issues](https://github.com/eulfn/streak-tiktok/issues/1).**
+Feener is an Android app that messages your TikTok friends once a day, in the background, to keep your streaks alive.
 
-Feener is an Android background service that automatically sends messages to your TikTok friends on a 23-hour cycle to maintain streaks. It is a fork of [TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) by Jon2G, extended with additional features, stability improvements, and a redesigned interface.
+It is a fork of [TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) by Jon2G. Version 5 is a complete rewrite in Kotlin.
 
----
+## Install
 
-## Requirements
+You need Android 7.0 or newer and a TikTok account.
 
-- Android 7.0 (API 24) or higher
-- A TikTok account
-- An active internet connection
+1. Download the APK from the [latest release](https://github.com/eulfn/tiktok-streak-saver/releases/latest).
+2. Allow installs from unknown sources, then open the APK.
 
----
+Updating from 4.x keeps your login, friends, settings and history. Going back to 4.x means uninstalling first, which deletes them, so export your friend list before you try that.
 
-## Installation
+## Use
 
-### From a pre-built release
+1. Tap **Log in to TikTok** and sign in.
+2. On **Friends**, add TikTok usernames, or exact group names.
+3. On **Home**, set the message.
+4. On **Profile**, turn on **Run automatically**.
+5. Allow the permissions Feener asks for on **Home**. Without them Android may delay or skip runs.
 
-1. Download the APK from the [latest release](https://github.com/eulfn/streak-tiktok/releases/latest).
-2. Enable **Install from unknown sources** on your device.
-3. Open the downloaded APK and install it.
-
-### From source
-
-```bash
-git clone https://github.com/eulfn/streak-tiktok.git
-cd streak-tiktok/src/Feener
-dotnet workload install maui-android
-dotnet restore
-dotnet build -f net9.0-android -c Release
-```
-
----
-
-## Usage
-
-1. Open the app and tap **Login to TikTok**.
-2. Sign in through the in-app WebView.
-3. Add friends by tapping **Add** and entering their TikTok username.
-4. Set the message to send in the **Message to Send** field.
-5. Toggle **Scheduling** on.
-6. Grant the following permissions when prompted:
-   - Battery optimization exemption
-   - Exact alarm access
-   - Notification access
-
----
+Runs start every 23 hours, or at a fixed time each day. If something fails, Feener tries again an hour later, up to three times a day.
 
 ## How it works
 
 ```
-App start
-  └─ Schedule 23-hour alarm
-       └─ AlarmReceiver fires
-            └─ Start foreground service
-                 └─ Load TikTok in WebView
-                      └─ For each friend: find chat → send message
-                           └─ Complete → re-arm alarm (if scheduling is ON) → stop service
+alarm -> foreground service -> tiktok.com/messages in a hidden WebView -> engine.js -> result -> next alarm
 ```
 
----
+- `engine.js` is loaded once per run and goes through the chat list for all friends together.
+- Chats are recognised by TikTok's conversation ID, not by nickname. The first run opens chats to learn which ID belongs to which username. Later runs go straight to the right ones.
+- The open chat is checked again right before sending, and a message counts as sent only when TikTok says so. If the outcome is unknown, Feener reports it and does not send again.
+- A friend is due based on the hours since their last message, not on the calendar date.
 
-## Configuration
+TikTok can change its page at any time. When that breaks something, Feener stops with an error instead of guessing.
 
-**Interval** — defaults to 23 hours. To change it, update `DefaultIntervalHours` in `Services/SettingsService.cs`:
+## Compared with 4.1.0
 
-```csharp
-public const int DefaultIntervalHours = 23;
+Measured on an Android 14 emulator with 20 friends and 50 past runs.
+
+| | 4.1.0 | 5.0.0 |
+|---|---|---|
+| APK | 29.1 MB | 66 KB |
+| Installed app | 59.5 MB | 0.2 MB |
+| App start | 3.6 s | 1.4 s |
+| Memory, home screen | 161 MB | 23 MB |
+| CPU while the home screen is idle, 20 s | 350 ms | 0 ms |
+| Saved settings and history | 348 KB | 16 KB |
+
+During a run most of the memory and CPU goes to TikTok's own page, which Feener cannot shrink. Feener also waits 3 seconds between friends on purpose, to protect your account.
+
+Burst Mode was removed in version 5.
+
+## Build
+
+You need JDK 17 or newer, Gradle 9.9 and the Android SDK (platform 36).
+
+```bash
+gradle :app:testDebugUnitTest :app:assembleRelease
+CHROME=chromium node bench/engine-test.mjs           # the engine against a mock TikTok page
+CHROME=chromium node bench/engine-test.mjs --bench   # old and new engine side by side
 ```
 
-**Message** — configurable in the app UI. Defaults to `Streak`.
+`assembleBench` builds **Feener Bench**, which installs next to the real app and never presses send. `bench/run.sh` measures it on a connected phone.
 
----
-
-## What's different from TiktokStreakSaver
-
-### Rebranding
-- Renamed to Feener with package ID `com.fen.loid`
-- New adaptive app icon with dark mode variant
-- Custom notification icon and splash screen
-
-### New features
-- **In-app updater** — downloads and installs the latest APK directly, with a GitHub fallback
-- **Skip unreachable users** — continues the automation run when a user cannot be found, rather than aborting
-- **Auto-disable missing users** — when skip is enabled, users that repeatedly fail are automatically disabled to prevent future failures
-- **Formatted release notes** — update dialogs render Markdown via a built-in converter
-- **Pull-to-refresh** — refreshes schedule status and the friend list on demand
-- **Friend management** — edit display names, clear friend lists, and wipe activity history
-- **Import/Export** — back up and restore friend configuration
-
-### UI
-- Full light and dark mode with semantic color tokens
-- Card-based layout with consistent spacing and typography
-- Inter typeface throughout
-- Dynamic status bar color tied to the active theme
-- Per-friend notification progress during automation runs
-- Sticky automation controls pinned to the bottom of the screen
-
-### Stability fixes
-- Changed `StartCommandResult.Sticky` to `NotSticky` to stop the service from restarting automatically and draining battery when idle
-- Added alarm cancellation in `RunNow` to prevent duplicate scheduled runs after a manual trigger
-- Guarded `ScheduleNextRun` in `CompleteService` so the alarm only re-arms when scheduling is toggled on
-- Fixed the automation chain firing multiple times on a single page load
-- Fixed a duplicate update dialog appearing on pull-to-refresh
-- Fixed a race condition in the silent update check triggered after the welcome screen
-- Fixed timer and handler leaks in session validation and download failure paths
-- Fixed a `NullReferenceException` in the background service on slow network connections
-- Removed duplicate event handler registrations across page navigations
-
-### Build and CI
-- Release pipeline triggered automatically on Git tags matching `v*`
-- Signed APK output with keystore validation
-- APK identity report on each build (package name, version code, signing fingerprint)
-- Version number derived from the Git tag rather than hardcoded in the project file
-- Release notes generated automatically from commit history
-
----
-
-## Project structure
-
-```
-src/Feener/
-  Models/                          Data models
-  Services/
-    SettingsService.cs             Preferences and friend list persistence
-    SessionService.cs              TikTok session validation
-    UpdateService.cs               Update check and APK download
-    TikTokWebViewHelper.cs         WebView cookie and session management
-  Platforms/Android/
-    Services/StreakService.cs      Foreground service and automation logic
-    StreakScheduler.cs             AlarmManager scheduling and manual runs
-    Receivers/AlarmReceiver.cs     Alarm broadcast receiver
-    Receivers/BootReceiver.cs      Boot-completed receiver
-  Resources/Raw/
-    tiktok_automation.js           JavaScript injected into the TikTok WebView
-  AboutPopupPage.xaml              Update dialog and welcome screen
-  MainPage.xaml                    Main UI
-  LoginPage.xaml                   TikTok login WebView
-.github/workflows/
-  android-release.yml              CI/CD release pipeline
-```
-
----
+| Path | What it holds |
+|---|---|
+| `app/src/main/assets/engine.js` | Everything that touches the TikTok page |
+| `app/src/main/kotlin/com/fen/loid/StreakService.kt` | One run, from start to notification |
+| `app/src/main/kotlin/com/fen/loid/Schedule.kt` | When to run and who is due |
+| `app/src/main/kotlin/com/fen/loid/Store.kt` | Saved settings, in the same format as 4.x |
+| `app/src/main/kotlin/com/fen/loid/MainActivity.kt` | All screens except login |
+| `.github/workflows/android-release.yml` | Tests every push, publishes only `v*` tags |
 
 ## Credits
 
-Original project: [TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) by [Jon2G](https://github.com/Jon2G).  
-Modified and maintained by [@eulfen](https://github.com/eulfn).
-
----
+Original project: [TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) by [Jon2G](https://github.com/Jon2G). Maintained by [@eulfen](https://github.com/eulfn).
 
 ## Disclaimer
 
-This application is intended for educational purposes only. Use it responsibly and in accordance with [TikTok's Terms of Service](https://www.tiktok.com/legal/page/global/terms-of-service/en). The developers accept no responsibility for account restrictions or bans that may result from its use.
-
----
+For educational purposes only. Automated messages can get a TikTok account limited or banned, at any speed. Use it in line with [TikTok's Terms of Service](https://www.tiktok.com/legal/page/global/terms-of-service/en).
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](LICENSE).
