@@ -83,7 +83,7 @@ class StreakService : Service() {
         log("$total to message, $skipped already done")
 
         if (total == 0) return finish(if (all.isEmpty()) "No friends configured" else "")
-        if (!TikTokWeb.loggedIn()) return finish("TikTok login required")
+        if (!TikTokWeb.checkLogin(this)) return finish(LOGIN)
         if (!Alarms.online(this)) return finish(OFFLINE)
 
         val limit = 5 * 60_000L + total * 20_000L
@@ -99,7 +99,7 @@ class StreakService : Service() {
         heartbeat(60_000)
         web = TikTokWeb.create(this, background = true, onCrash = { if (mine == generation) restart("TikTok page crashed") }, onPage = { url ->
             if (mine != generation || injected) return@create
-            if ("/login" in url) return@create finish("TikTok login required")
+            if ("/login" in url) return@create finish(LOGIN)
             if ("/messages" in url) { injected = true; inject() }
         }).apply {
             // Must be attached before the page loads, or the page never sees it.
@@ -131,7 +131,7 @@ class StreakService : Service() {
             "result" -> { sending = null; result(m.text("key"), m.text("status"), m.text("error")) }
             "done" -> when (val e = m.text("error")) {
                 "" -> finish("")
-                "login" -> finish("TikTok login required")
+                "login" -> finish(LOGIN)
                 "captcha" -> finish("TikTok is asking for a captcha. Open Login in the app to solve it")
                 "nochats" -> restart("Chat list did not load")
                 else -> restart(e)
@@ -191,6 +191,7 @@ class StreakService : Service() {
         store.lastRun = now   // always, or an empty run would be rescheduled every minute
 
         var note = ""
+        if (error == LOGIN) store.loggedIn = false
         store.retryAt = 0
         if (store.scheduled) {
             if (retryUseful && store.countRetry().also { note = " Retry $it of ${Schedule.MAX_RETRIES_PER_DAY} in 1 hour." } <= Schedule.MAX_RETRIES_PER_DAY) {
@@ -240,6 +241,7 @@ class StreakService : Service() {
         private const val STOP = "STOP_SERVICE"
         private const val ONLY = "only"
         private const val OFFLINE = "No internet connection"
+        private const val LOGIN = "TikTok login required"
         private const val PACE_MS = 3000
         private const val SERVICE_CHANNEL = "streak_service_channel"
         private const val STATUS_CHANNEL = "streak_status_channel"

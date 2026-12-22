@@ -15,10 +15,10 @@ class LoginActivity : Activity() {
         val store = Store(this)
         store.rememberUserAgent()
         val frame = FrameLayout(this).apply { fitsSystemWindows = true; setBackgroundColor(getColor(R.color.background)) }
-        val wasLoggedIn = TikTokWeb.loggedIn()
+        val wasLoggedIn = TikTokWeb.checkLogin(this)
         web = TikTokWeb.create(this, background = false, onCrash = { finish() }, onPage = {
             // Already logged in means the user came here to solve a captcha, so leave the page open.
-            if (!wasLoggedIn && TikTokWeb.loggedIn()) {
+            if (!wasLoggedIn && TikTokWeb.checkLogin(this)) {
                 CookieManager.getInstance().flush()
                 Toast.makeText(this, "Logged in to TikTok", Toast.LENGTH_SHORT).show()
                 finish()

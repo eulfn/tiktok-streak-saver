@@ -130,7 +130,7 @@ class MainActivity : Activity() {
                 })
                 addFull(button("Stop", R.color.danger) { StreakService.stop(this@MainActivity) })
             }
-            !TikTokWeb.loggedIn() -> addFull(button("Log in to TikTok", onClick = ::logIn))
+            !store.loggedIn -> addFull(button("Log in to TikTok", onClick = ::logIn))
             else -> {
                 addFull(button("Run now") {
                     if (due.isEmpty()) tell("Nothing to send", if (all.isEmpty()) "Add a friend first." else "Everyone has been messaged already.")
@@ -248,7 +248,7 @@ class MainActivity : Activity() {
 
     // ── Profile ──
     private fun profile(body: LinearLayout) = body.run {
-        val loggedIn = TikTokWeb.loggedIn()
+        val loggedIn = store.loggedIn
         addFull(text("Profile", 22, bold = true))
         addFull(card {
             addFull(row(12) {
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
             addFull(text(if (loggedIn) "Logged in to TikTok" else "Not logged in", 14, if (loggedIn) R.color.good else R.color.danger))
             addFull(row(8) {
                 addWide(button(if (loggedIn) "Open TikTok" else "Log in to TikTok", if (loggedIn) R.color.text else R.color.primary, ::logIn))
-                if (loggedIn) addWide(button("Log out", R.color.danger) { ask("Log out", "Runs will stop working until you log in again.", "Log out") { TikTokWeb.logOut(); main.postDelayed(::reload, 300) } })
+                if (loggedIn) addWide(button("Log out", R.color.danger) { ask("Log out", "Runs will stop working until you log in again.", "Log out") { TikTokWeb.logOut(this@MainActivity); reload() } })
             })
         })
         addFull(card {

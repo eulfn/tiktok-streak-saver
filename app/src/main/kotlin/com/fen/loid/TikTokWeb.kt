@@ -44,7 +44,9 @@ object TikTokWeb {
         }
     }
 
-    fun loggedIn() = runCatching { Regex("(^|;\\s*)sessionid=[^;]").containsMatchIn(CookieManager.getInstance().getCookie("https://www.tiktok.com").orEmpty()) }.getOrDefault(false)
+    /** Loads the whole browser engine (over a second on slow phones), so screens read the saved [Store.loggedIn] instead. */
+    fun checkLogin(c: Context) = runCatching { Regex("(^|;\\s*)sessionid=[^;]").containsMatchIn(CookieManager.getInstance().getCookie("https://www.tiktok.com").orEmpty()) }.getOrDefault(false)
+        .also { Store(c).loggedIn = it }
 
-    fun logOut() = CookieManager.getInstance().run { removeAllCookies(null); flush() }
+    fun logOut(c: Context) { Store(c).loggedIn = false; CookieManager.getInstance().run { removeAllCookies(null); flush() } }
 }

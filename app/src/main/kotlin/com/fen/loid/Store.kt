@@ -78,6 +78,9 @@ class Store(context: Context) {
     fun claimBatteryRun(): Boolean = (prefs.getString("battery_day", null) != today()).also { edit { putString("battery_day", today()) } }
 
     // ── Profile and session ──
+    var loggedIn: Boolean
+        get() = prefs.getBoolean("session_valid", false)
+        set(v) = edit { putBoolean("session_valid", v) }
     var userName: String
         get() = prefs.getString("session_display_name", null) ?: "User"
         set(v) = edit { putString("session_display_name", v.trim().ifEmpty { "User" }) }
