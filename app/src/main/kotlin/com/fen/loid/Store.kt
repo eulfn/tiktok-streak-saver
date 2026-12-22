@@ -22,7 +22,7 @@ class Store(context: Context) {
     fun changeFriends(block: (MutableList<Friend>) -> Unit) = synchronized(lock) { saveFriends(friends().also(block)) }
     fun changeFriend(id: String, block: Friend.() -> Unit) = changeFriends { all -> all.find { it.id == id }?.block() }
 
-    /** Chat title -> username, learned while opening chats, so later runs go straight to the right one. */
+    /** Conversation ID -> username, learned while opening chats, so later runs go straight to the right one. */
     fun knownChats(): JSONObject = runCatching { JSONObject(prefs.getString(CHATS, null) ?: "{}") }.getOrElse { JSONObject() }
     fun saveKnownChats(map: JSONObject) = edit { putString(CHATS, map.toString()) }
 
@@ -64,7 +64,8 @@ class Store(context: Context) {
         val start = Schedule.cycleStart(lastRun, friends().filter { it.enabled }.map { it.lastSent }, intervalHours)
         return Schedule.next(now, start, intervalHours, fixedTime, hour, minute, retryAt = retryAt)
     }
-    fun due(now: Long = System.currentTimeMillis()) = friends().filter { it.enabled && it.target.isNotBlank() && Schedule.due(now, it.lastSent, intervalHours, fixedTime, hour, minute) }
+    fun due(now: Long = System.currentTimeMillis()) = friends().filter { it.enabled && it.target.isNotBlank() &&
+        (BuildConfig.DRY_RUN || Schedule.due(now, it.lastSent, intervalHours, fixedTime, hour, minute)) }
 
     // ── Per-day counters ──
     private fun today() = Calendar.getInstance().run { "${get(Calendar.YEAR)}-${get(Calendar.DAY_OF_YEAR)}" }

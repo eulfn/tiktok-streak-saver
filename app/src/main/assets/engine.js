@@ -1,12 +1,14 @@
 // Drives tiktok.com/messages. Injected once per run; one shared pass over the chat list serves every target.
-// job:  { targets: [{ key, name, group, message }], known: { title: username }, paceMs, dryRun }
-// post: receives { t: 'log' | 'learn' | 'sending' | 'result' | 'done', ... }
+// job:  { targets: [{ key, name, group, message }], known: { chatId: username }, paceMs, dryRun }
+// post: receives { t: 'log' | 'learn' | 'renamed' | 'sending' | 'result' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
-  const TITLE = '[class*="InfoNickname"], [class*="Nickname"]';
+  const USERNAME = '[data-e2e="chat-uniqueid"]';
+  const TITLE = '[data-e2e="dm-new-conversation-nickname"], [class*="InfoNickname"], [class*="Nickname"]';
   const COMPOSER = '[class*="DraftEditor-root"] [contenteditable="true"], div[contenteditable="true"][role="textbox"]';
   const SEND = '[data-e2e="message-send"], [data-e2e*="send"], [data-e2e*="Send"]';
+  const BUBBLE = '[data-e2e="dm-new-chat-item"], [data-e2e="chat-item"], [data-e2e*="message-item"]';
 
   const $ = (s, root = document) => root.querySelector(s);
   const norm = (s) => (s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -25,6 +27,18 @@ window.feenerRun = async function (job, post) {
     observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'href'] });
   });
 
+  // TikTok's own object behind an element, read from React's state: the chat it belongs to or the message it shows.
+  // Every use has a fallback for when TikTok changes this.
+  const fiber = (el) => { const k = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')); return k ? el[k] : null; };
+  const model = (el, has, levels) => {
+    for (let f = fiber(el), i = 0; f && i < levels; f = f.return, i++)
+      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next)
+        for (const v of [h.memoizedState, h.memoizedState && h.memoizedState.current]) if (v && typeof v === 'object' && has(v)) return v;
+    return null;
+  };
+  const chatOf = (el) => model(el, (v) => 'isGroupChat' in v && 'id' in v, 25);
+  const messageOf = (el) => model(el, (v) => 'flightStatus' in v && 'clientId' in v, 6);
+
   const rows = () => {
     for (const s of ROWS) {
       const found = document.querySelectorAll(s);
@@ -36,6 +50,9 @@ window.feenerRun = async function (job, post) {
     const el = $(TITLE, row);
     return ((el ? el.textContent : (row.innerText || row.textContent).trim().split('\n')[0]) || '').trim();
   };
+  // The conversation ID holds both accounts' permanent user IDs, so it survives nickname and username changes.
+  const idOf = (row) => row.dataset.convId || titleOf(row);
+  const isGroup = (row) => { const c = chatOf(row); return c ? !!c.isGroupChat : null; };   // null: unknown
   let listEl = null;
   const scroller = () => {
     if (listEl && listEl.isConnected) return listEl;
@@ -60,23 +77,35 @@ window.feenerRun = async function (job, post) {
     return until(() => settled() && found(), atEnd() ? 1500 : 5000);
   };
   const userIn = (el) => {
+    const name = $(USERNAME);
+    if (name) return name.textContent.trim().replace(/^@/, '').toLowerCase();
     const link = el && $('a[href*="/@"]', el);
     const m = link && link.getAttribute('href').match(/\/@([^/?#]+)/);
     return m ? decodeURIComponent(m[1]).toLowerCase() : '';
   };
+  // Whether the open chat is the given one: true, false, or null when the page does not say.
+  const isOpen = (id) => { const c = chatOf($(COMPOSER)) || chatOf($(HEADER)); return c ? c.id === id : null; };
 
-  // Clicks a row and waits until the header shows that chat. Returns { user, group } or null.
-  const openRow = async (row, title) => {
+  // Clicks a row and waits until that chat is showing. Returns { user, group } or null.
+  const openRow = async (row, id, title, group) => {
     const want = norm(title);
     const signature = () => { const h = $(HEADER); return h ? userIn(h) + '|' + norm(h.textContent) : ''; };
     const before = signature();
     const shows = () => { const h = $(HEADER); return h && norm(h.textContent).includes(want) ? h : null; };
     row.click();
-    // "Nick 1" is also part of "Nick 10", so an unchanged header only counts once it has had time to update.
-    const header = await until(() => signature() !== before && shows(), before.includes(want) ? 1500 : 5000) || shows();
-    if (!header) return null;
-    const user = userIn(header);
-    return { user, group: !user };
+    await until(() => isOpen(id) !== null || shows(), 5000);
+    let header;
+    if (isOpen(id) !== null) {
+      if (!(await until(() => isOpen(id) && shows(), 5000))) return null;
+      header = $(HEADER);
+      if (!group) await until(() => userIn(header), 3000);
+    } else {
+      // "Nick 1" is also part of "Nick 10", so an unchanged header only counts once it has had time to update.
+      header = await until(() => signature() !== before && shows(), before.includes(want) ? 1500 : 5000) || shows();
+      if (!header) return null;
+    }
+    const user = group ? '' : userIn(header);
+    return { user, group: group === null ? !user : group };
   };
 
   const clear = (box) => {
@@ -85,8 +114,7 @@ window.feenerRun = async function (job, post) {
     document.execCommand('delete');
   };
   const draftEditor = (box) => {
-    const key = Object.keys(box).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-    for (let f = key && box[key]; f; f = f.return) if (f.stateNode && f.stateNode.editor && f.stateNode._onPaste) return f.stateNode;
+    for (let f = fiber(box); f; f = f.return) if (f.stateNode && f.stateNode.editor && f.stateNode._onPaste) return f.stateNode;
     return null;
   };
   const type = async (box, text) => {
@@ -104,29 +132,37 @@ window.feenerRun = async function (job, post) {
     return until(() => squash(box.textContent) === squash(text), 2000);
   };
 
-  // Newest-first list of message bubbles holding exactly this text.
-  const bubbles = (text) => [...document.querySelectorAll('[data-e2e="chat-item"], [data-e2e*="message-item"]')]
-    .filter((b) => squash(b.textContent).includes(squash(text)));
-  const failed = (b) => /fail|error/i.test(b.className) || !!$('[class*="Fail"], [class*="fail"], [class*="Error"]', b);
+  const mine = (text) => [...document.querySelectorAll(BUBBLE)].filter((b) => {
+    const m = messageOf(b);
+    return (!m || m.isFromMe) && squash(b.textContent).includes(squash(text));
+  });
+  const nameOf = (bubble) => { const m = messageOf(bubble); return m ? m.clientId : bubble; };
+  const stateOf = (bubble) => {
+    const m = bubble && messageOf(bubble);
+    if (m) return m.isFailed || m.isRejected || m.isSelfVisible ? 'failed' : m.isSucceeded ? 'sent' : 'sending';
+    return bubble && (/fail|error/i.test(bubble.className) || $('[class*="Fail"], [class*="fail"], [class*="Error"]', bubble)) ? 'failed' : 'unknown';
+  };
 
   // The caller has already verified the header.
   const deliver = async (target, stillOpen) => {
     const box = await until(() => $(COMPOSER), 5000);
     if (!box) return ['error', 'Message box not found'];
     if (!(await type(box, target.message))) { clear(box); return ['error', 'Could not type the message']; }
-    if (job.dryRun) { clear(box); return ['dry', '']; }
-
-    const button = $(SEND);
+    const button = await until(() => $(SEND, $('[data-e2e="dm-new-chatbox"]') || document), 2000);
+    if (job.dryRun) { clear(box); return ['dry', button ? '' : 'Send button not found']; }
     if (!button) { clear(box); return ['error', 'Send button not found']; }
     if (!stillOpen()) { clear(box); return ['error', 'Chat changed before sending']; }
-    const before = new Set(bubbles(target.message));
+    const before = new Set(mine(target.message).map(nameOf));
+    const added = () => mine(target.message).find((b) => !before.has(nameOf(b)));
     post({ t: 'sending', key: target.key });   // lets the app know not to retry if the page dies now
     button.click();
     // Past this point the message may be out, so nothing below may lead to a resend.
-    const added = await until(() => bubbles(target.message).find((b) => !before.has(b)), 8000);
-    if (!added) return ['unconfirmed', 'TikTok did not confirm the message'];
-    await until(() => failed(added), 700);
-    return failed(added) ? ['error', 'TikTok rejected the message'] : ['sent', ''];
+    const bubble = await until(added, 8000);
+    if (!bubble) return ['unconfirmed', 'TikTok did not confirm the message'];
+    await until(() => /sent|failed/.test(stateOf(added())), messageOf(bubble) ? 10000 : 700);
+    const state = stateOf(added());
+    if (state === 'failed') return ['error', 'TikTok rejected the message'];
+    return state === 'sending' ? ['unconfirmed', 'TikTok did not confirm the message'] : ['sent', ''];
   };
 
   // ── Run ──
@@ -137,63 +173,69 @@ window.feenerRun = async function (job, post) {
 
   const known = Object.assign({}, job.known);
   const pending = new Map(job.targets.map((t) => [t.key, t]));
-  const seenTitles = new Set();   // opened this run
+  const done = new Set();   // opened this run
   let lastSend = 0, opened = 0;
+  const target = (test) => [...pending.values()].find(test);
 
-  const match = (chat, title) => [...pending.values()].find((t) =>
-    t.group ? chat.group && norm(t.name) === norm(title) : !chat.group && norm(t.name) === chat.user);
-
-  const handle = async (row, title, pick) => {
-    const chat = await openRow(row, title);
+  const handle = async (row, pick) => {
+    const id = idOf(row), title = titleOf(row), permanent = !!row.dataset.convId;
+    const chat = await openRow(row, id, title, isGroup(row));
     opened++;
-    seenTitles.add(title);
+    done.add(id);
     if (!chat) { log('Chat did not open in time'); return; }
-    if (chat.user && known[title] !== chat.user) { known[title] = chat.user; post({ t: 'learn', title, user: chat.user }); }
-    const target = pick ? (chat.group ? pick : null) : match(chat, title);
-    if (!target) return;
+    // A known chat ID is proof of who this is, even if the friend has changed their username since.
+    let t = pick || (chat.group ? target((t) => t.group && norm(t.name) === norm(title))
+      : target((t) => !t.group && permanent && known[id] === norm(t.name)) || target((t) => !t.group && norm(t.name) === chat.user));
+    if (pick && !chat.group) t = null;
+    if (!chat.group && known[id] !== chat.user && (chat.user || permanent && !(id in known))) {
+      if (t && permanent && norm(t.name) !== chat.user) post({ t: 'renamed', key: t.key, user: chat.user });
+      known[id] = chat.user;
+      post({ t: 'learn', id, user: chat.user });
+    }
+    if (!t) return;
     await sleep(Math.max(0, lastSend + job.paceMs - Date.now()));
-    const stillOpen = () => { const h = $(HEADER); return !!h && userIn(h) === chat.user && norm(h.textContent).includes(norm(title)); };
-    const [status, error] = stillOpen() ? await deliver(target, stillOpen) : ['error', 'Chat changed before sending'];
+    const stillOpen = () => { const h = $(HEADER); return isOpen(id) !== false && !!h && (chat.group || userIn(h) === chat.user) && norm(h.textContent).includes(norm(title)); };
+    const [status, error] = stillOpen() ? await deliver(t, stillOpen) : ['error', 'Chat changed before sending'];
     lastSend = Date.now();
-    pending.delete(target.key);
-    post({ t: 'result', key: target.key, status, error });
+    pending.delete(t.key);
+    post({ t: 'result', key: t.key, status, error });
   };
 
-  // Walks the whole list once, opening only rows that want() accepts.
+  // Walks the list once from the top, opening only rows that want(id, title, group, position) accepts.
   const walk = async (want) => {
     await toTop();
-    const passed = new Set();
-    const unseen = () => rows().find((r) => !passed.has(titleOf(r)));
+    const passed = new Map();
+    const unseen = () => rows().find((r) => !passed.has(idOf(r)));
     while (pending.size) {
       const row = unseen();
       if (!row) { if (await next(unseen)) continue; break; }
-      const title = titleOf(row);
-      passed.add(title);
-      if (title && !seenTitles.has(title) && want(title)) await handle(row, title);
+      const id = idOf(row), title = titleOf(row), group = isGroup(row);
+      passed.set(id, { title, group });
+      if (title && !done.has(id) && want(id, title, group, passed.size)) await handle(row);
     }
     return passed;
   };
+  const dmPending = () => target((t) => !t.group);
 
-  const wantsGroup = (title) => [...pending.values()].some((t) => t.group && norm(t.name) === norm(title));
-  const wantsUser = (title) => [...pending.values()].some((t) => !t.group && norm(t.name) === known[title]);
-  const dmPending = () => [...pending.values()].some((t) => !t.group);
-
-  // 1: rows already known to belong to a target. 2: rows never identified. 3: everything not opened yet.
-  let titles = await walk((title) => wantsGroup(title) || wantsUser(title));
-  if (dmPending()) await walk((title) => !known[title]);
-  if (dmPending()) await walk(() => true);
+  // 1: chats already known to belong to a target. 2: chats never identified.
+  const all = await walk((id, title, group) => group !== false && target((t) => t.group && norm(t.name) === norm(title)) ||
+    group !== true && target((t) => !t.group && norm(t.name) === known[id]));
+  if (dmPending()) await walk((id, title, group) => group !== true && !(id in known));
+  // 3: a target may be a known chat under a new username. shortcut: checks only the 40 most recent chats, because
+  // a friend who is gone for good would otherwise make every run open hundreds.
+  if (dmPending()) await walk((id, title, group, position) => group !== true && position <= 40);
 
   // Older versions accepted part of a group's name. Honour that only when it is unambiguous.
   for (const t of [...pending.values()].filter((t) => t.group)) {
-    const hits = [...titles].filter((title) => !known[title] && norm(title).includes(norm(t.name)));
+    const hits = [...all].filter(([id, c]) => (c.group === null ? !known[id] : c.group) && norm(c.title).includes(norm(t.name)));
     if (hits.length > 1) {
       pending.delete(t.key);
       post({ t: 'result', key: t.key, status: 'error', error: 'Several chats match this group name; enter the full name' });
     } else if (hits.length === 1) {
-      const row = () => rows().find((r) => titleOf(r) === hits[0]);
+      const row = () => rows().find((r) => idOf(r) === hits[0][0]);
       await toTop();
       while (!row() && !atEnd()) if (!(await next(() => true))) break;
-      if (row()) await handle(row(), hits[0], t);
+      if (row()) await handle(row(), t);
     }
   }
 

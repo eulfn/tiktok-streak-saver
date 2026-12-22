@@ -5,7 +5,8 @@
   Stand-in for tiktok.com/messages, used to run the old and new automation scripts side by side.
   It copies the behaviours that matter: a virtualised list that recycles rows, rows without
   usernames, a header that updates late, and chats that jump to the top after a send.
-  shortcut: selectors come from the shipped script, not from TikTok; update after inspecting the live page.
+  Names, conversation IDs and React state follow the live page as seen on 2026-12-22. ?plain leaves out the
+  IDs and React state, to test the fallbacks.
 -->
 <style>
   #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
@@ -29,10 +30,13 @@
   var chats = [];
   for (var i = 0; i < num('chats', 20); i++) {
     var group = i % 10 === 9;
-    chats.push({ id: i, group: group, user: group ? '' : 'user_' + i, title: group ? 'Group ' + i : 'Nick ' + i, preview: 'hello', msgs: [] });
+    chats.push({ id: i, group: group, user: group ? '' : 'user_' + i, conv: { id: (group ? '7:2:' : '0:1:') + i, isGroupChat: group }, title: group ? 'Group ' + i : 'Nick ' + i, preview: 'hello', msgs: [] });
   }
   // Decoy: a DM whose last message mentions a group by name must never be picked for that group.
   if (q.has('decoy')) chats[+q.get('decoy')].preview = 'see you in Group 9 later';
+  if (q.has('dup')) q.get('dup').split(',').forEach(function (i) { chats[+i].title = 'Same name'; });
+  var plain = q.has('plain');
+  var react = function (el, state) { if (!plain) el.__reactFiber$mock = { memoizedState: { memoizedState: { current: state }, next: null }, return: null }; };
   var failFor = q.get('fail');           // this user's messages end in a failed state
   var silent = q.has('silent');          // the page never renders any chat
 
@@ -49,6 +53,8 @@
       row.className = 'row';
       row.style.top = i * ROW + 'px';
       row.setAttribute('data-e2e', 'dm-new-conversation-item');
+      if (!plain) row.setAttribute('data-conv-id', chat.conv.id);
+      react(row, chat.conv);
       row.innerHTML = '<img><p class="PInfoNickname"></p><p class="PInfoExtractTime"></p>';
       row.children[1].textContent = chat.title;
       row.children[2].textContent = chat.preview;
@@ -70,14 +76,18 @@
     var header = panel.firstChild;
     if (chat.group) header.textContent = chat.title;
     else { header.innerHTML = '<a><p></p></a>'; header.firstChild.setAttribute('href', '/@' + chat.user); header.firstChild.firstChild.textContent = chat.title; }
+    if (!plain && !chat.group) { var id = document.createElement('p'); id.setAttribute('data-e2e', 'chat-uniqueid'); id.textContent = '@' + chat.user; header.appendChild(id); }
+    react(header, chat.conv);
+    react(panel.querySelector('[contenteditable]'), chat.conv);
     chat.msgs.forEach(bubble);
     panel.querySelector('button').addEventListener('click', function () { send(chat); });
   }
 
   function bubble(m) {
     var b = document.createElement('div');
-    b.setAttribute('data-e2e', 'chat-item');
-    b.className = m.failed ? 'DivMessage DivSendFailed' : 'DivMessage';
+    b.setAttribute('data-e2e', 'dm-new-chat-item');
+    b.className = plain && m.failed ? 'DivMessage DivSendFailed' : 'DivMessage';
+    react(b, m);
     b.textContent = m.text;
     document.getElementById('msgs').appendChild(b);
   }
@@ -88,7 +98,8 @@
     if (!text) return;
     box.textContent = '';
     setTimeout(function () {
-      var m = { text: text, failed: chat.user !== '' && chat.user === failFor };
+      var m = { text: text, failed: chat.user !== '' && chat.user === failFor, clientId: Math.random(), isFromMe: true, flightStatus: 1 };
+      setTimeout(function () { m.isFailed = m.failed; m.isSucceeded = !m.failed; }, num('ack', 100));
       chat.msgs.push(m);
       if (mock.current === chat) bubble(m);
       if (m.failed) return;

@@ -126,7 +126,8 @@ class StreakService : Service() {
         heartbeat()
         when (m.text("t")) {
             "log" -> log(m.text("m"))
-            "learn" -> store.saveKnownChats(store.knownChats().put(m.text("title"), m.text("user")))
+            "learn" -> store.saveKnownChats(store.knownChats().put(m.text("id"), m.text("user")))
+            "renamed" -> { log("Username changed to ${m.text("user")}"); store.changeFriend(m.text("key")) { username = m.text("user") } }
             "sending" -> sending = m.text("key")
             "result" -> { sending = null; result(m.text("key"), m.text("status"), m.text("error")) }
             "done" -> when (val e = m.text("error")) {
@@ -145,7 +146,7 @@ class StreakService : Service() {
         if (status == "sent" || status == "dry") {
             sent++
             if (status == "sent") store.changeFriend(key) { successes++; failuresInARow = 0; lastSent = now }
-            log("${friend.label}: $status")
+            log("${friend.label}: $status $error")
         } else {
             failed += friend.target
             // An unconfirmed message may have arrived, so it is reported but never sent again automatically.
