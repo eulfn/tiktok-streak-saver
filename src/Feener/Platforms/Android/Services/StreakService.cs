@@ -18,7 +18,11 @@ using WebView = Android.Webkit.WebView;
 
 namespace Feener.Platforms.Android.Services;
 
-[Service(Name = AppConstants.PackageName + ".Services.StreakService", ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeDataSync)]
+[Service(Name = AppConstants.PackageName + ".Services.StreakService",
+#if BENCH
+    Exported = true,
+#endif
+    ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeDataSync)]
 [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
 public class StreakService : Service
 {
@@ -417,6 +421,12 @@ public class StreakService : Service
             // Minify: strip comment lines, collapse whitespace
             this._baseScript = string.Join("\n", this._baseScript.Split('\n').Where(line => !line.TrimStart().StartsWith("//")));
             this._baseScript = System.Text.RegularExpressions.Regex.Replace(this._baseScript, @"\s+", " ").Trim();
+#if BENCH
+            this._baseScript = BenchDryRun(this._baseScript);
+            _benchRx = global::Android.Net.TrafficStats.GetUidRxBytes(global::Android.OS.Process.MyUid());
+            _benchTx = global::Android.Net.TrafficStats.GetUidTxBytes(global::Android.OS.Process.MyUid());
+            WebView.SetWebContentsDebuggingEnabled(true);
+#endif
 
             // Create WebView
             _webView = new WebView(this);
@@ -479,6 +489,22 @@ public class StreakService : Service
             CompleteService(false, $"Error starting WebView: {ex.Message}");
         }
     }
+
+#if BENCH
+    private long _benchRx, _benchTx;
+
+    /// <summary>Keeps the original waits but never touches the composer. Throws if a patch point is missing.</summary>
+    private static string BenchDryRun(string js)
+    {
+        static string Patch(string s, string head, string body)
+        {
+            if (s.Split(head).Length != 2) throw new InvalidOperationException("bench dry-run patch failed: " + head);
+            return s.Replace(head, head + " " + body);
+        }
+        js = Patch(js, "var typeMessage = function (messageInput, callback) {", "return setTimeout(callback, 500);");
+        return Patch(js, "var sendMessage = function (messageInput) {", "return;");
+    }
+#endif
 
     private void CleanupWebView()
     {
@@ -995,6 +1021,10 @@ public class StreakService : Service
                 }
             }
             AppLog("SYSTEM", "-", $"Run complete: {(success ? "Success" : message)}");
+#if BENCH
+            var uid = global::Android.OS.Process.MyUid();
+            global::Android.Util.Log.Info("FeenerBench", $"impl=maui ms={(long)(_runResult?.Duration?.TotalMilliseconds ?? 0)} rx={global::Android.Net.TrafficStats.GetUidRxBytes(uid) - _benchRx} tx={global::Android.Net.TrafficStats.GetUidTxBytes(uid) - _benchTx} ok={_runResult?.FriendResults.Count(r => r.Success) ?? 0} total={_runResult?.FriendResults.Count ?? 0} msg={message}");
+#endif
         }
         finally
         {

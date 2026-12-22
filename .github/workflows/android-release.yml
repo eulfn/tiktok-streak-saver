@@ -10,6 +10,10 @@ on:
         description: 'Version number (e.g., 1.0.0)'
         required: true
         default: '1.0.0'
+      bench:
+        description: 'Benchmark build of the MAUI app (com.fen.loid.bench, dry run)'
+        type: boolean
+        default: false
 
 env:
   DOTNET_VERSION: '9.0.x'
@@ -98,7 +102,13 @@ jobs:
         $parts = $ver -split '\.'
         $vc = [int]$parts[0] * 10000 + [int]$parts[1] * 100 + [int]$parts[2]
         Write-Host "Building with ApplicationVersion=$vc ApplicationDisplayVersion=$ver"
-        dotnet publish ${{ env.PROJECT_PATH }} -f net9.0-android -c Release -o ./artifacts -p:ApplicationVersion=$vc -p:ApplicationDisplayVersion=$ver
+        $bench = "${{ github.event.inputs.bench }}" -eq "true"
+        if ($bench) {
+          # The provider authority is hardcoded, so it would clash with the installed app
+          $m = "src/Feener/Platforms/Android/AndroidManifest.xml"
+          (Get-Content $m -Raw).Replace("com.fen.loid.fileProvider", "com.fen.loid.bench.fileProvider") | Set-Content $m
+        }
+        dotnet publish ${{ env.PROJECT_PATH }} -f net9.0-android -c Release -o ./artifacts -p:ApplicationVersion=$vc -p:ApplicationDisplayVersion=$ver -p:Bench=$($bench.ToString().ToLower())
       shell: pwsh
       env:
         ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
@@ -132,10 +142,10 @@ jobs:
         retention-days: 30
 
     - name: Create GitHub Release
-      if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      if: startsWith(github.ref, 'refs/tags/v')
       uses: softprops/action-gh-release@v1
       with:
-        tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', github.event.inputs.version) || github.ref_name }}
+        tag_name: ${{ github.ref_name }}
         name: Feener v${{ steps.get_version.outputs.VERSION }}
         generate_release_notes: true
         files: ./artifacts/*.apk

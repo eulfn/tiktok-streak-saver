@@ -30,6 +30,13 @@
 		<NoWarn>$(NoWarn);CA1416;CS8602;CS8603</NoWarn>
 	</PropertyGroup>
 
+	<!-- Benchmark build: installs beside the real app, never types or sends -->
+	<PropertyGroup Condition="'$(Bench)' == 'true'">
+		<ApplicationId>com.fen.loid.bench</ApplicationId>
+		<ApplicationTitle>Feener Bench</ApplicationTitle>
+		<DefineConstants>$(DefineConstants);BENCH</DefineConstants>
+	</PropertyGroup>
+
 	<!-- Android Release Signing Configuration -->
 	<PropertyGroup Condition="$(TargetFramework.Contains('-android')) and '$(Configuration)' == 'Release'">
 		<AndroidKeyStore>true</AndroidKeyStore>
