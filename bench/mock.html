@@ -1,0 +1,112 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mock TikTok messages page</title>
+<!--
+  Stand-in for tiktok.com/messages, used to run the old and new automation scripts side by side.
+  It copies the behaviours that matter: a virtualised list that recycles rows, rows without
+  usernames, a header that updates late, and chats that jump to the top after a send.
+  shortcut: selectors come from the shipped script, not from TikTok; update after inspecting the live page.
+-->
+<style>
+  #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
+  .row { position: absolute; height: 72px; left: 0; right: 0 }
+</style>
+<div id="app">
+  <div id="list" class="DivChatListContainer"><div id="spacer"></div></div>
+  <div id="panel"></div>
+</div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var num = function (k, d) { return q.has(k) ? +q.get(k) : d; };
+  var ROW = 72;
+  var OVERSCAN = num('over', 5), renderDelay = num('lag', 16);
+  var openDelay = num('open', 300), sendDelay = num('send', 200);
+  var list = document.getElementById('list'), spacer = document.getElementById('spacer');
+  var panel = document.getElementById('panel');
+
+  // Chat i is user_i, shown by nickname only. Every 10th chat is a group.
+  var chats = [];
+  for (var i = 0; i < num('chats', 20); i++) {
+    var group = i % 10 === 9;
+    chats.push({ id: i, group: group, user: group ? '' : 'user_' + i, title: group ? 'Group ' + i : 'Nick ' + i, preview: 'hello', msgs: [] });
+  }
+  // Decoy: a DM whose last message mentions a group by name must never be picked for that group.
+  if (q.has('decoy')) chats[+q.get('decoy')].preview = 'see you in Group 9 later';
+  var failFor = q.get('fail');           // this user's messages end in a failed state
+  var silent = q.has('silent');          // the page never renders any chat
+
+  var mock = window.mock = { chats: chats, sent: [], opened: [], current: null };
+
+  function render() {
+    if (silent) return;
+    spacer.style.height = chats.length * ROW + 'px';
+    var first = Math.max(0, Math.floor(list.scrollTop / ROW) - OVERSCAN);
+    var last = Math.min(chats.length, Math.ceil((list.scrollTop + 720) / ROW) + OVERSCAN);
+    list.querySelectorAll('.row').forEach(function (r) { r.remove(); });
+    for (var i = first; i < last; i++) (function (chat, i) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      row.style.top = i * ROW + 'px';
+      row.setAttribute('data-e2e', 'dm-new-conversation-item');
+      row.innerHTML = '<img><p class="PInfoNickname"></p><p class="PInfoExtractTime"></p>';
+      row.children[1].textContent = chat.title;
+      row.children[2].textContent = chat.preview;
+      row.addEventListener('click', function () { open(chat); });
+      list.appendChild(row);
+    })(chats[i], i);
+  }
+
+  function open(chat) {
+    mock.opened.push(chat.id);
+    mock.current = chat;
+    setTimeout(function () { if (mock.current === chat) renderPanel(chat); }, openDelay);
+  }
+
+  function renderPanel(chat) {
+    panel.innerHTML = '<div data-e2e="chat-header" class="DivChatHeader"></div><div id="msgs"></div>' +
+      '<div class="DraftEditor-root"><div class="DraftEditor-editorContainer"><div contenteditable="true" role="textbox"></div></div></div>' +
+      '<button data-e2e="message-send">Send</button>';
+    var header = panel.firstChild;
+    if (chat.group) header.textContent = chat.title;
+    else { header.innerHTML = '<a><p></p></a>'; header.firstChild.setAttribute('href', '/@' + chat.user); header.firstChild.firstChild.textContent = chat.title; }
+    chat.msgs.forEach(bubble);
+    panel.querySelector('button').addEventListener('click', function () { send(chat); });
+  }
+
+  function bubble(m) {
+    var b = document.createElement('div');
+    b.setAttribute('data-e2e', 'chat-item');
+    b.className = m.failed ? 'DivMessage DivSendFailed' : 'DivMessage';
+    b.textContent = m.text;
+    document.getElementById('msgs').appendChild(b);
+  }
+
+  function send(chat) {
+    var box = panel.querySelector('[contenteditable]');
+    var text = box.textContent;
+    if (!text) return;
+    box.textContent = '';
+    setTimeout(function () {
+      var m = { text: text, failed: chat.user !== '' && chat.user === failFor };
+      chat.msgs.push(m);
+      if (mock.current === chat) bubble(m);
+      if (m.failed) return;
+      mock.sent.push({ id: chat.id, to: chat.user || chat.title, text: text });
+      chat.preview = text;
+      chats.splice(chats.indexOf(chat), 1);
+      chats.unshift(chat);
+      render();
+    }, sendDelay);
+  }
+
+  // Render a fixed time after every programmatic scroll. Real scroll events are tied to frames, which
+  // virtual time outruns, and that would make the tests random.
+  var soon = function () { setTimeout(render, renderDelay); };
+  var top = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(list, 'scrollTop', { get: function () { return top.get.call(list); }, set: function (v) { top.set.call(list, v); soon(); } });
+  var into = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (o) { into.call(this, o); soon(); };
+  setTimeout(render, num('load', 1500));
+})();
+</script>
