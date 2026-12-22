@@ -405,3 +405,9 @@ FodyWeavers.xsd
 # JetBrains Rider
 *.sln.iml
 *.idea/
+# Native build
+.gradle/
+/build/
+/app/build/
+local.properties
+/out/

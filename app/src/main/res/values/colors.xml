@@ -1,0 +1,12 @@
+<resources>
+    <color name="background">#F8F8FA</color>
+    <color name="card">#FFFFFF</color>
+    <color name="field">#F0F1F4</color>
+    <color name="text">#141517</color>
+    <color name="muted">#6B7078</color>
+    <color name="primary">#E3204A</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="danger">#C8102E</color>
+    <color name="good">#1B7F5C</color>
+    <color name="icon_background">#121212</color>
+</resources>

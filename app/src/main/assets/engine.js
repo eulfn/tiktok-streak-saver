@@ -1,6 +1,6 @@
 // Drives tiktok.com/messages. Injected once per run; one shared pass over the chat list serves every target.
 // job:  { targets: [{ key, name, group, message }], known: { title: username }, paceMs, dryRun }
-// post: receives { t: 'log' | 'learn' | 'result' | 'done', ... }
+// post: receives { t: 'log' | 'learn' | 'sending' | 'result' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
@@ -120,6 +120,7 @@ window.feenerRun = async function (job, post) {
     if (!button) { clear(box); return ['error', 'Send button not found']; }
     if (!stillOpen()) { clear(box); return ['error', 'Chat changed before sending']; }
     const before = new Set(bubbles(target.message));
+    post({ t: 'sending', key: target.key });   // lets the app know not to retry if the page dies now
     button.click();
     // Past this point the message may be out, so nothing below may lead to a resend.
     const added = await until(() => bubbles(target.message).find((b) => !before.has(b)), 8000);

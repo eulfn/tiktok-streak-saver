@@ -1,155 +1,76 @@
 name: Android Release Build
 
+# Manual runs and branch pushes only build and test. A release is published only for a v* tag.
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
+    branches: ['native-overhaul']
+  pull_request:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number (e.g., 1.0.0)'
-        required: true
-        default: '1.0.0'
-      bench:
-        description: 'Benchmark build of the MAUI app (com.fen.loid.bench, dry run)'
-        type: boolean
-        default: false
+        description: 'Version number (e.g. 5.0.0)'
+        default: '5.0.0'
 
-env:
-  DOTNET_VERSION: '9.0.x'
-  PROJECT_PATH: 'src/Feener/Feener.csproj'
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  DOTNET_NOLOGO: true
-  DOTNET_CLI_TELEMETRY_OPTOUT: true
+permissions:
+  contents: read
 
 jobs:
-  build-android:
-    permissions: write-all
-    runs-on: windows-latest
-    
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '9.9.3' }
 
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Version
+        id: version
+        env:
+          INPUT: ${{ github.event.inputs.version }}
+        run: |
+          v="${INPUT:-5.0.0}"
+          [ "$GITHUB_REF_TYPE" = tag ] && v="${GITHUB_REF_NAME#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version must look like 5.0.0, got '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
-    - name: Decode Keystore
-      run: |
-        $keystoreBytes = [Convert]::FromBase64String("${{ secrets.ANDROID_KEYSTORE_BASE64 }}")
-        [IO.File]::WriteAllBytes("src/Feener/feener.keystore", $keystoreBytes)
-        Write-Host "Keystore file created successfully"
-      shell: pwsh
+      - name: Keystore
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then echo "$KEYSTORE" | base64 -d > feener.keystore
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then echo "::error::ANDROID_KEYSTORE_BASE64 is missing"; exit 1; fi
 
-    - name: Validate signing configuration
-      run: |
-        if (-not (Test-Path "src/Feener/feener.keystore")) {
-          Write-Error "feener.keystore was not created. Check ANDROID_KEYSTORE_BASE64 secret."
-          exit 1
-        }
-        $size = (Get-Item "src/Feener/feener.keystore").Length
-        if ($size -lt 100) {
-          Write-Error "feener.keystore is too small ($size bytes). Secret may be empty or corrupt."
-          exit 1
-        }
-        if ([string]::IsNullOrEmpty("$env:SIGNING_PASSWORD_CHECK")) {
-          Write-Error "ANDROID_SIGNING_PASSWORD is not set. Cannot sign the APK."
-          exit 1
-        }
-        Write-Host "Signing configuration validated: keystore=$size bytes, password=set"
-      shell: pwsh
-      env:
-        SIGNING_PASSWORD_CHECK: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+      - name: Engine tests
+        run: CHROME=google-chrome node bench/engine-test.mjs
 
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Unit tests and APKs
+        env:
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease :app:assembleBench -Pversion=${{ steps.version.outputs.version }}
 
-    - name: Setup Java JDK
-      uses: actions/setup-java@v4
-      with:
-        distribution: 'microsoft'
-        java-version: '17'
+      - name: Check and collect APKs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/check-apk.sh
 
-    # Cache NuGet packages to avoid re-downloading on every build
-    - name: Cache NuGet packages
-      uses: actions/cache@v4
-      with:
-        path: ~/.nuget/packages
-        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
-        restore-keys: |
-          nuget-${{ runner.os }}-
+      - uses: actions/upload-artifact@v4
+        with: { name: android-apk, path: out/*, retention-days: 30 }
 
-    - name: Install MAUI workload
-      run: dotnet workload install maui-android
-
-    - name: Restore dependencies
-      run: dotnet restore ${{ env.PROJECT_PATH }}
-
-    - name: Get version from tag
-      id: get_version
-      run: |
-        if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-          echo "VERSION=${{ github.event.inputs.version }}" >> $env:GITHUB_OUTPUT
-        } else {
-          $version = "${{ github.ref_name }}".TrimStart('v')
-          echo "VERSION=$version" >> $env:GITHUB_OUTPUT
-        }
-      shell: pwsh
-
-    - name: Build Android Release
-      run: |
-        $ver = "${{ steps.get_version.outputs.VERSION }}"
-        $parts = $ver -split '\.'
-        $vc = [int]$parts[0] * 10000 + [int]$parts[1] * 100 + [int]$parts[2]
-        Write-Host "Building with ApplicationVersion=$vc ApplicationDisplayVersion=$ver"
-        $bench = "${{ github.event.inputs.bench }}" -eq "true"
-        if ($bench) {
-          # The provider authority is hardcoded, so it would clash with the installed app
-          $m = "src/Feener/Platforms/Android/AndroidManifest.xml"
-          (Get-Content $m -Raw).Replace("com.fen.loid.fileProvider", "com.fen.loid.bench.fileProvider") | Set-Content $m
-        }
-        dotnet publish ${{ env.PROJECT_PATH }} -f net9.0-android -c Release -o ./artifacts -p:ApplicationVersion=$vc -p:ApplicationDisplayVersion=$ver -p:Bench=$($bench.ToString().ToLower())
-      shell: pwsh
-      env:
-        ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
-
-    - name: Rename APK
-      run: |
-        $newName = "Feener-v${{ steps.get_version.outputs.VERSION }}.apk"
-        # Prefer explicitly signed variant if MAUI produced both signed and unsigned
-        $apk = Get-ChildItem -Path ./artifacts -Filter "*-Signed.apk" | Select-Object -First 1
-        if (-not $apk) {
-          $apk = Get-ChildItem -Path ./artifacts -Filter "*.apk" | Select-Object -First 1
-        }
-        if ($apk) {
-          Rename-Item -Path $apk.FullName -NewName $newName
-          echo "APK_NAME=$newName" >> $env:GITHUB_OUTPUT
-          echo "APK_PATH=./artifacts/$newName" >> $env:GITHUB_OUTPUT
-          # Delete all other APKs so only Feener-vX.X.X.apk gets uploaded
-          Get-ChildItem -Path ./artifacts -Filter "*.apk" |
-            Where-Object { $_.Name -ne $newName } |
-            Remove-Item -Force
-          Write-Host "Published APK: $newName"
-        }
-      shell: pwsh
-      id: rename_apk
-
-    - name: Upload APK Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: android-apk
-        path: ./artifacts/*.apk
-        retention-days: 30
-
-    - name: Create GitHub Release
-      if: startsWith(github.ref, 'refs/tags/v')
-      uses: softprops/action-gh-release@v1
-      with:
-        tag_name: ${{ github.ref_name }}
-        name: Feener v${{ steps.get_version.outputs.VERSION }}
-        generate_release_notes: true
-        files: ./artifacts/*.apk
-        draft: false
-        prerelease: false
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: android-apk, path: out }
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "out/Feener-$GITHUB_REF_NAME.apk" --repo "$GITHUB_REPOSITORY" --title "Feener $GITHUB_REF_NAME" --generate-notes

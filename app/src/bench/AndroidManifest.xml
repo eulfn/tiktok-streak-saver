@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Feener Bench" tools:replace="android:label">
+        <!-- Lets bench/run.sh start a dry run over adb -->
+        <service android:name="com.fen.loid.StreakService" android:exported="true" tools:replace="android:exported" />
+    </application>
+</manifest>
