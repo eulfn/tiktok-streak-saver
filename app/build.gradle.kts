@@ -20,8 +20,9 @@ android {
         create("release") {
             storeFile = rootProject.file("feener.keystore")
             keyAlias = "streaksaver"
-            storePassword = System.getenv("ANDROID_SIGNING_PASSWORD")
-            keyPassword = System.getenv("ANDROID_SIGNING_PASSWORD")
+            val password = System.getenv("ANDROID_SIGNING_PASSWORD")?.trim()   // a secret saved with a trailing newline
+            storePassword = password
+            keyPassword = password
         }
     }
 
