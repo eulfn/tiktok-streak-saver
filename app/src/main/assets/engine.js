@@ -169,6 +169,7 @@ window.feenerRun = async function (job, post) {
   if (/\/login/.test(location.pathname)) return post({ t: 'done', error: 'login' });
   const captcha = () => $('#captcha-verify-container, [class*="captcha-verify"], [class*="captcha_verify"]');
   await until(() => rows().length || captcha() || /\/login/.test(location.pathname), 25000);
+  log('Chat list ready after ' + Math.round(performance.now()) + ' ms');
   if (!rows().length) return post({ t: 'done', error: captcha() ? 'captcha' : /\/login/.test(location.pathname) ? 'login' : 'nochats' });
 
   const known = Object.assign({}, job.known);
@@ -179,8 +180,9 @@ window.feenerRun = async function (job, post) {
 
   const handle = async (row, pick) => {
     const id = idOf(row), title = titleOf(row), permanent = !!row.dataset.convId;
+    const t0 = Date.now();
     const chat = await openRow(row, id, title, isGroup(row));
-    opened++;
+    log('Opened chat ' + ++opened + ' in ' + (Date.now() - t0) + ' ms');
     done.add(id);
     if (!chat) { log('Chat did not open in time'); return; }
     // A known chat ID is proof of who this is, even if the friend has changed their username since.

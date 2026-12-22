@@ -233,6 +233,7 @@ class StreakService : Service() {
     }
 
     private fun log(line: String) {
+        if (BuildConfig.DRY_RUN) Log.i("FeenerBench", line)
         if (lines.size >= 300) lines.removeFirst()
         lines.addLast(SimpleDateFormat("HH:mm:ss ", Locale.ROOT).format(Date()) + line)
         changed()
