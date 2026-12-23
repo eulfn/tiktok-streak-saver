@@ -320,7 +320,7 @@ class MainActivity : Activity() {
         val looking = (StreakService.job == StreakService.FIND || StreakService.job == StreakService.CHECK) && queue.isEmpty()
         val now = queue.firstOrNull(); val flies = StreakService.sending; val sent = all > 0 && done == all
         headline?.text = if (StreakService.stopping) "Stopping…" else if (looking) "Looking at your chats…" else if (sent) "All sent!" else if (now == null) "Opening TikTok…" else "${now.label} is next"
-        detail?.text = if (StreakService.stopping) "One message is still on its way." else if (looking) if (StreakService.found == 0) "This takes a few minutes." else "${StreakService.found} streaks so far" else if (sent) "Now I’m looking at your streaks." else "$done of $all sent"
+        detail?.text = if (StreakService.stopping) "One message is still on its way." else if (looking) if (StreakService.found == 0) "This takes a moment." else "${StreakService.found} streaks so far" else if (sent) "Now I’m looking at your streaks." else "$done of $all sent"
         // The day may have started with an earlier run in which only some got their message.
         if (StreakService.job == StreakService.SEND && all > 0) ring?.run { val day = maxOf(all, Run.byDay(store.runs())[Dates.day(System.currentTimeMillis())]?.second ?: 0); part = (day - all + done).toFloat() / day }
         bar?.level = if (all == 0) 0 else 10_000 * done / all
@@ -488,7 +488,7 @@ class MainActivity : Activity() {
             known.forEach { person(it) }
             if (all.isEmpty()) addFull(muted("Nobody here yet. I can look who you have a streak with, or you add someone with the plus.", 16).apply { setPadding(dp(4), dp(16), dp(4), dp(8)) })
             if (store.loggedIn) {
-                addFull(go(if (!running) "Look for streaks" else if (StreakService.job == StreakService.FIND) "Looking… this takes a few minutes" else "Busy, please wait", Kind.QUIET) { find(); reload() }.apply { isEnabled = !running; alpha = if (running) .6f else 1f }, 20)
+                addFull(go(if (!running) "Look for streaks" else if (StreakService.job == StreakService.FIND) "Looking… this takes a moment" else "Busy, please wait", Kind.QUIET) { find(); reload() }.apply { isEnabled = !running; alpha = if (running) .6f else 1f }, 20)
                 if (store.streaksSeen > 0) addFull(muted("Last looked ${day(store.streaksSeen)} at ${clock(store.streaksSeen)}").apply { gravity = Gravity.CENTER_HORIZONTAL }, 8)
             }
         }

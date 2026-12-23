@@ -277,6 +277,22 @@ const tests = {
     const r = await scan({ 0: 'm m Bx9', 1: 'm m:back/200 - - - Bx9', 2: 'm - - - - Bx9', 3: 'mx3 Bx9', 4: 'Mx7 Bx9', 9: '- - tx9' }, { '0:1:0': known(100), '0:1:1': known(200), '0:1:2': known(50), '0:1:3': known(60), '0:1:4': known(80), '7:2:9': known(70) });
     assert.deepEqual(['Nick 0', 'Nick 1', 'Nick 2', 'Nick 3', 'Nick 4', 'Group 9'].map((k) => r.streaks[k].idle), [2, 1, 4, 3, 4, 2]);   // the app takes more than 3 as over
   },
+  async 'streaks are read without waiting for chats that have been quiet for long'() {
+    const look = (chats, known = {}) => run(newDriver, 'chats=400&steps=600&streaks=' + encodeURIComponent(Object.entries(chats).map(([i, h]) => i + '=' + h).join(';')), job([], { scan: known }));
+    const busy = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [i, 'm - bx3']));   // more than the 25 chats that come at once
+    const r = await look({ ...busy, 3: '-x40 b', 31: 'b bx3 b:goal/10' });
+    assert.deepEqual(brief(r), { 'Nick 31': '13 +1' }); assert.ok(r.ms < 9000, r.ms + ' ms');       // loading all 400 takes 24 s
+    const pinned = await look({ 26: 'b bx3 b:goal/10' });                                          // old chats first, as when they are pinned
+    assert.deepEqual(brief(pinned), { 'Nick 26': '13 +1' });
+    const after = await run(newDriver, 'chats=400&steps=600&streaks=' + encodeURIComponent('4=t bx9'), job([{ ...dm(4), chat: '0:1:4' }], { scan: { '0:1:4': { n: 30, day: today() - 1 } } }));
+    assert.equal(after.results.user_4, 'sent'); assert.equal(after.streaks['Nick 4'].me, true); assert.ok(after.ms < 8000, after.ms + ' ms');
+    const quiet = await look({ 90: '-x6 bx9' }, { '0:1:90': { n: 50, day: today() - 7 } });
+    assert.deepEqual(Object.values(quiet.streaks).map((s) => s.idle), [4]);                        // a known one is waited for, or it would never end
+  },
+  async 'several chats are read at the same time'() {
+    const ids = [0, 1, 2, 3, 4, 5, 6, 7], r = await scan(Object.fromEntries(ids.map((i) => [i, 'b bx290 b:goal/3'])));
+    assert.deepEqual(brief(r), Object.fromEntries(ids.map((i) => ['Nick ' + i, '293 +1']))); assert.ok(r.ms < 6000, r.ms + ' ms for ' + r.pulls + ' loads');
+  },
   async 'a page without chat details still finishes the run'() {
     const r = await run(newDriver, 'chats=20', job([dm(4)], { scan: {} }));
     assert.equal(r.results.user_4, 'sent'); assert.equal(r.streaks, undefined); assert.ok(r.done);

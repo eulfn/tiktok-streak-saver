@@ -11,6 +11,7 @@
   every chat the username of the next one. ?grow=ms loads the list in steps, some chats above ones already
   shown, and ?names=ms makes each chat appear before its name does; the live page did this on 2026-12-23.
   ?streaks gives some chats a message history, as TikTok's own objects hold it (see "Streaks" below).
+  ?steps=ms has those objects arrive as on TikTok, latest chats first: 25 with the list, then ten more every so many ms.
   ?keep remembers sent messages over a reload, so that a later look at the streaks sees them.
   ?received ends messages in "received", the state after "succeeded", as 3 of 14 real ones did.
   Trouble while sending: ?draft leaves old text in the box, ?cut=n keeps only n letters of what is typed, ?jump opens
@@ -59,10 +60,11 @@
   // A note goes after a colon: b:goal/100. Like the live page: 5 messages at first, 20 more per request.
   var ME = '1',   // so a chat's ID 0:1:35 holds both accounts, as on TikTok
      now = Date.now(), noon = function (day) { var d = new Date(now); d.setHours(12, 0, 0, 0); return Math.min(now - 5000, +d - day * 864e5); };
+  var come = function () { return q.has('steps') ? 25 + 10 * Math.max(0, Math.floor((Date.now() - now - num('load', 1500)) / num('steps'))) : Infinity; };
   var api = {
-    conversationManager: { conversations: { toArray: function () { return chats.map(function (c) { return c.conv.instance; }).filter(Boolean); } } },
+    conversationManager: { conversations: { toArray: function () { return chats.filter(function (c) { return c.id < come() && c.conv.instance; }).map(function (c) { return c.conv.instance; }); } } },
     messageManager: { getList: function (id) { var c = chats.find(function (c) { return c.conv.id === id; }); return { toArray: function () { return c.all.slice(0, c.loaded).reverse(); } }; } },
-    coreInstance: { isInitLoadDone: true, getMessagesByConversation: function (o) {
+    coreInstance: { get isInitLoadDone() { return come() >= chats.length; }, getMessagesByConversation: function (o) {
       var c = chats.find(function (c) { return c.conv.instance === o.conversation; });
       window.mock.pulls++;
       return new Promise(function (r) { setTimeout(function () { c.loaded += 20; o.conversation.hasMoreMessages = c.loaded < c.all.length; r({}); }, 50); });
@@ -93,6 +95,7 @@
   var written = function (c) { if (c.all) { c.all.unshift({ createdAt: new Date(), sender: ME, type: 7, content: { text: 'hi' }, ext: {} }); c.loaded++; } };
   var before = q.has('keep') ? JSON.parse(localStorage.getItem('sent') || '[]') : [];
   if (q.has('streaks')) q.get('streaks').split(';').forEach(function (s) { var i = s.indexOf('='); history(+s.slice(0, i), s.slice(i + 1)); });
+  if (q.has('steps')) chats.forEach(function (c) { if (!c.all) history(c.id, '-x9 b'); });
   before.forEach(function (i) { written(chats[i]); });
   var plain = q.has('plain');
   var react = function (el, state) { if (!plain) el.__reactFiber$mock = { memoizedState: { memoizedState: { current: state }, next: null }, return: null }; };

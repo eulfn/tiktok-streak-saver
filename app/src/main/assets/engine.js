@@ -257,10 +257,10 @@ window.feenerRun = async function (job, post) {
 
   const older = async (c) => {
     post({ t: 'alive' });
-    const before = messages(c).length;
+    const before = messages(c).length, more = () => messages(c).length > before;
     await service('coreInstance').getMessagesByConversation({ conversation: c });   // what the page does when you scroll up
-    await sleep(250);
-    return messages(c).length > before;
+    await until(() => more() || c.hasMoreMessages === false, 1000);
+    return more();
   };
 
   // Reads one chat back to the last known count or note, whichever is newer. deadline: when to give up.
@@ -303,37 +303,64 @@ window.feenerRun = async function (job, post) {
     return { ...out, n: group ? run : null, run: run + (both(today) ? 1 : 0), more: group && !seen(gap) };
   };
 
+  // TikTok loads the chats in steps, the ones with the latest messages first, and with 351 chats that takes 20 s or more.
+  // A running streak has messages from the last days, so after a whole step of chats that were quiet for longer, none is
+  // left to come. The first step does not count: pinned chats are in it, however old. Known streaks are always waited for.
+  const recentChats = async () => {
+    const core = service('coreInstance'), came = new Set(), known = Object.keys(job.scan);
+    const quiet = (c) => { const m = messages(c)[0]; return !!m && Date.now() - m.createdAt > 4 * DAY; };
+    const enough = () => {
+      const first = !came.size, step = allChats().filter((c) => !came.has(c.id));
+      step.forEach((c) => came.add(c.id));
+      return !core || core.isInitLoadDone !== false || !first && step.length > 0 && step.every(quiet) && known.every((id) => came.has(id));
+    };
+    for (let i = 0; i < 12 && !(await until(enough, 5000)); i++) post({ t: 'alive' });
+  };
+
+  // Four chats at a time, because reading one for the first time can take dozens of loads.
+  const each = (list, read) => {
+    const rest = [...list], work = async () => { while (rest.length) await read(rest.shift()); };
+    return Promise.all([work(), work(), work(), work()]);
+  };
+
   const scan = async () => {
     const began = Date.now(), deadline = began + (job.scanMs || 240000);
     if (!allChats().length) return log('This page does not show the chat details needed for streaks');
-    const core = service('coreInstance');
-    while (core && core.isInitLoadDone === false && Date.now() - began < 60000) { post({ t: 'alive' }); await sleep(1000); }
+    await recentChats();
     const today = dayOf(Date.now()), fresh = (m) => Date.now() - m.createdAt < 2 * DAY;
     const picked = [];
-    for (const c of allChats()) {
-      if (c.isStrangerConversation) continue;
+    await each(allChats().filter((c) => !c.isStrangerConversation), async (c) => {
       const base = job.scan[c.id], isMine = mineIn(c);
       let recent = messages(c).filter((m) => !isNote(m) && fresh(m));
       // Five messages in a row from one person hide whether the other one wrote.
       if (!base && !groupChat(c) && recent.length > 4 && new Set(recent.map(isMine)).size < 2 && await older(c)) recent = messages(c).filter((m) => !isNote(m) && fresh(m));
       const news = messages(c).some((m) => isNote(m) && fresh(m) && /streak/.test(m.scene));   // it may have ended just now
       if (base || news || (groupChat(c) ? recent.length : new Set(recent.map(isMine)).size > 1)) picked.push(c);
-    }
-    // Only rows on screen have a nickname, but chats with a streak are recent and so at the top of the list.
-    const names = new Map(), users = new Map();
-    const collect = () => { rows().forEach((r) => { if (titleOf(r) && !users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } }); return picked.every((c) => groupChat(c) || names.has(c.id)); };
-    await toTop();
-    await usernames();
-    for (let i = 1; i < 16 && !(await until(collect, 2500)); i++) i % 5 ? await next(collect) : await toTop();
+    });
+    // Only rows on screen have a nickname, but chats with a streak are recent and so at the top of the list. For the
+    // streaks it knows, the app has the name already.
+    const names = new Map(), users = new Map(), unknown = picked.filter((c) => !groupChat(c) && !job.scan[c.id]);
+    const collect = () => { rows().forEach((r) => { if (titleOf(r) && !users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } }); return unknown.every((c) => names.has(c.id)); };
+    const titles = (async () => {
+      if (collect() && !unknown.length) return;
+      await toTop();
+      await usernames();
+      for (let i = 1; i < 16; i++) {
+        await until(() => collect() || rows().every(titleOf), 2500);
+        if (collect()) return;
+        i % 5 ? await next(collect) : await toTop();
+      }
+    })();
     let count = 0;
-    for (const c of picked.sort((a, b) => groupChat(a) - groupChat(b))) {
+    await each(picked.sort((a, b) => groupChat(a) - groupChat(b)), async (c) => {
       try {
         const r = await review(c, job.scan[c.id], today, deadline);
-        if (!job.scan[c.id] && !r.ended && r.n === null && r.run < 3 || r.group && !job.scan[c.id] && r.run < 3 && r.n < 3) continue;
+        if (!job.scan[c.id] && !r.ended && r.n === null && r.run < 3 || r.group && !job.scan[c.id] && r.run < 3 && r.n < 3) return;
+        if (!job.scan[c.id]) await titles;
         count++;
         post({ t: 'streak', name: (groupChat(c) ? c.coreInfo && c.coreInfo.name : names.get(c.id)) || '', user: users.get(c.id) || known[c.id] || '', ...r });
       } catch (e) { log('Could not read one chat: ' + e.message); }
-    }
+    });
     log('Read ' + count + ' streaks in ' + Math.round((Date.now() - began) / 1000) + ' s');
     post({ t: 'scanned', count });
   };
