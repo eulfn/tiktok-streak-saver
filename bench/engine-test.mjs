@@ -44,13 +44,13 @@ const oldDriver = (job) => {
   setTimeout(go, 3000);`;
 };
 
-let n = 0;
+let n = 0, mode = '';
 function run(driver, query, job) {
   const file = join(work, `${n++}.html`);
   const report = `window.report = (o) => { const p = document.createElement('pre'); p.id = 'result'; p.textContent = 'RESULT' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))) + 'END'; document.body.appendChild(p); };`;
   writeFileSync(file, `${mock}<script>${report}</script><script>${driver(job).replaceAll('</script', '<\\/script')}</script>`);
   return new Promise((resolve, reject) => execFile(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--window-size=1920,1080',
-    `--user-data-dir=${file}.profile`, '--virtual-time-budget=20000000', '--dump-dom', `file://${file}?${query}`],
+    `--user-data-dir=${file}.profile`, '--virtual-time-budget=20000000', '--dump-dom', `file://${file}?${query}${mode}`],
     { maxBuffer: 1 << 26, timeout: 110000 }, (err, stdout) => {
       const m = stdout.match(/RESULT([A-Za-z0-9+/=]+)END/);
       m ? resolve(JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'))) : reject(new Error(`no result for ${query}: ${err ? err.message.slice(0, 300) : stdout.slice(-300)}`));
@@ -76,7 +76,7 @@ const tests = {
   async 'known chats are opened directly'() {
     const r = await run(newDriver, 'chats=60', job([dm(2), dm(35), dm(58)], { known: learnedFor(60) }));
     assert.equal(r.sent.length, 3); assert.equal(r.opened, 3); assert.deepEqual(r.learned, {});
-    assert.ok(r.ms > 7000, r.ms + ' ms');   // 3 s apart, to protect the account
+    assert.ok(r.ms > 7000 && r.ms < 10000, r.ms + ' ms');   // 3 s apart, to protect the account, and done right after the last one
   },
   async 'the app is told who is next'() {
     const r = await run(newDriver, 'chats=60', job([dm(12), dm(2), dm(5)], { known: learnedFor(60) }));
@@ -100,7 +100,7 @@ const tests = {
   },
   async 'a missing friend does not block the others'() {
     const r = await run(newDriver, 'chats=20', job([{ key: 'ghost', name: 'ghost', group: false, message: 'x' }, dm(4), dm(12)]));
-    assert.match(r.results.ghost, /^notfound/); assert.equal(r.sent.length, 2);
+    assert.match(r.results.ghost, /^notfound/); assert.equal(r.sent.length, 2); assert.equal(r.opened, mode ? 18 : 2);   // nobody else's chat, unless the list gives no usernames
   },
   async 'rejected message is reported as failed, once'() {
     const r = await run(newDriver, 'chats=20&fail=user_4', job([dm(4), dm(6)]));
@@ -149,11 +149,27 @@ const tests = {
   },
   async 'a friend who is gone does not make later runs open every chat'() {
     const r = await run(newDriver, 'chats=200', job([{ ...dm(0), key: 'ghost', name: 'ghost' }], { known: learnedFor(200) }));
-    assert.match(r.results.ghost, /^notfound/); assert.ok(r.opened <= 40, r.opened + ' opened');
+    assert.match(r.results.ghost, /^notfound/); assert.ok(r.opened <= (mode ? 40 : 0), r.opened + ' opened');
   },
   async 'groups are never opened while looking for a friend'() {
     const r = await run(newDriver, 'chats=30', job([dm(28)]));
-    assert.equal(r.sent.length, 1); assert.equal(r.opened, 27);   // 0 to 28 without groups 9 and 19
+    assert.equal(r.sent.length, 1); assert.equal(r.opened, mode ? 27 : 1);   // 0 to 28 without groups 9 and 19
+  },
+  async 'only chats that have no username in the list are opened to look for somebody'() {
+    const r = await run(newDriver, 'chats=20&nousers=7', job([{ ...dm(0), key: 'ghost', name: 'ghost' }, dm(4)]));
+    assert.equal(r.results.user_4, 'sent'); assert.match(r.results.ghost, /^notfound/); assert.equal(r.opened, 2);   // 4 and 7
+  },
+  async 'usernames that come later than the names are waited for'() {
+    const r = await run(newDriver, 'chats=300&users=1500', job([dm(5), dm(12)]));
+    assert.equal(r.sent.length, 2); if (!mode) { assert.equal(r.opened, 2); assert.ok(r.ms < 10000, r.ms + ' ms'); }
+  },
+  async 'a username in the list only counts next to the account number of that chat'() {
+    const r = await run(newDriver, 'chats=20&mixed', job([dm(5)]));
+    assert.deepEqual(r.sent.map((s) => s.to), ['user_5']); assert.equal(r.learned['0:1:5'], 'user_5');
+  },
+  async 'a chat that does not open is not reported as missing'() {
+    const r = await run(newDriver, 'chats=20&open=60000', job([dm(5)], { known: mode ? learnedFor(20) : {} }));
+    assert.match(r.results.user_5, /did not open/); assert.equal(r.sent.length, 0);
   },
   async 'a message TikTok never acknowledges is not reported as sent'() {
     const r = await run(newDriver, 'chats=20&ack=60000', job([dm(4)]));
@@ -195,6 +211,7 @@ const tests = {
   async 'streaks are counted from the last note'() {
     const r = await scan({ 0: 'b bx11 b:goal/100 bx3', 1: 'b b b:back/50+end/50 - bx9', 2: 'm b b:few/30+end/42 m bx9', 3: 't bx4 b:goal/10' });
     assert.deepEqual(brief(r), { 'Nick 0': '111 +1', 'Nick 1': '51 +1', 'Nick 2': '43', 'Nick 3': '14' });
+    assert.equal(r.streaks['Nick 0'].user, mode ? '' : 'user_0');   // so the app sees that this is someone already on the list
     assert.deepEqual([r.streaks['Nick 2'].me, r.streaks['Nick 2'].them, r.streaks['Nick 3'].me, r.streaks['Nick 3'].them], [true, false, false, true]);
   },
   async 'a day on which only one person wrote does not count'() {
@@ -256,12 +273,14 @@ const tests = {
 
 let failedCount = 0;
 const only = process.argv.includes('--bench') ? [] : Object.entries(tests).filter(([name]) => name.includes(process.argv[2] || ''));   // node engine-test.mjs streak
-await Promise.all([0, 1, 2].map(async (w) => {
+// Everything twice: with the usernames in the list, and as if TikTok had taken them out.
+for (mode of ['', '&nousers']) await Promise.all([0, 1, 2].map(async (w) => {
   for (let k = w; k < only.length; k += 3) {
     const [name, fn] = only[k];
-    try { await fn(); console.log('ok   ' + name); } catch (e) { failedCount++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n').slice(0, 6).join('\n     ')); }
+    try { await fn(); console.log('ok   ' + name); } catch (e) { failedCount++; console.log('FAIL ' + name + mode + '\n     ' + e.message.split('\n').slice(0, 6).join('\n     ')); }
   }
 }));
+mode = '';
 
 if (process.argv.includes('--bench')) {
   for (const [f, c] of [[5, 20], [20, 60], [50, 200]]) {

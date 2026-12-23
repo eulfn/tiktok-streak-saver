@@ -39,7 +39,7 @@ alarm -> foreground service -> tiktok.com/messages in a hidden WebView -> engine
 ```
 
 - `engine.js` is loaded once per run and goes through the chat list for all friends together.
-- Chats are recognised by TikTok's conversation ID, not by nickname. The first run opens chats to learn which ID belongs to which username. Later runs go straight to the right ones, even while TikTok is still loading the list.
+- Chats are recognised by TikTok's conversation ID, not by nickname. Which username belongs to which chat is read from the chat list, so only your friends' chats are opened, from the first run on. If TikTok ever takes the usernames out of the list, Feener opens chats to find out.
 - The open chat is checked again right before sending, and a message counts as sent only when TikTok says so. If the outcome is unknown, Feener reports it and does not send again.
 - TikTok counts days, so with a daily time every friend gets one message per calendar day. If you already sent by hand, that day's run leaves them out, unless waiting for the next one could leave out a day. With the 23-hour cycle a friend is due again after half a cycle.
 - TikTok's website does not show streaks. Feener counts them itself, from the notes TikTok puts in a chat when a streak reaches a goal, ends or is restored, plus the days since then on which you both wrote. Checked against 171 of those notes, 151 counts were exact and the others 1 to 3 days too low. A streak that has no note yet is listed without a number.
@@ -64,7 +64,7 @@ The daily run was measured on a real phone (realme RMX3999, Android 16) with 14 
 | CPU for 10 s in the background | 0.08 s | 0 s |
 | Saved settings and history | 348 KB | 16 KB |
 
-With the app open, 5.0.0 uses more CPU than 4.1.0, because its picture moves. It stops as soon as the app is not in front, and it follows the phone's setting for less motion.
+With the app open, 5.0.0 uses more CPU than 4.1.0, because its picture moves: about 3.3 s in 10 s on the real phone, which has 8 cores. It stops as soon as the app is not in front, and it follows the phone's setting for less motion.
 
 During a run most of the memory and CPU goes to TikTok's own page, which Feener cannot shrink. Feener also waits 3 seconds between friends on purpose, to protect your account.
 

@@ -54,6 +54,12 @@ window.feenerRun = async function (job, post) {
   // The conversation ID holds both accounts' permanent user IDs, so it survives nickname and username changes.
   const idOf = (row) => row.dataset.convId || titleOf(row);
   const isGroup = (row) => { const c = chatOf(row); return c ? !!c.isGroupChat : null; };   // null: unknown
+  // The username behind a chat, from TikTok's own list, so that no chat has to be opened to find out. The account number
+  // beside it must be part of the chat's ID. '' when the page does not say.
+  const userOf = (row) => {
+    const ids = (row.dataset.convId || '').split(':'), u = model($(TITLE, row), (v) => typeof v.uniqueId === 'string' && ids.includes(String(v.id)), 25);
+    return u ? u.uniqueId.toLowerCase() : '';
+  };
   let listEl = null;
   const scroller = () => {
     if (listEl && listEl.isConnected) return listEl;
@@ -273,8 +279,8 @@ window.feenerRun = async function (job, post) {
       if (base || news || (groupChat(c) ? recent.length : new Set(recent.map(isMine)).size > 1)) picked.push(c);
     }
     // Only rows on screen have a nickname, but chats with a streak are recent and so at the top of the list.
-    const names = new Map();
-    const collect = () => { rows().forEach((r) => { if (titleOf(r)) names.set(idOf(r), titleOf(r)); }); return picked.every((c) => groupChat(c) || names.has(c.id)); };
+    const names = new Map(), users = new Map();
+    const collect = () => { rows().forEach((r) => { if (titleOf(r) && !users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } }); return picked.every((c) => groupChat(c) || names.has(c.id)); };
     await toTop();
     for (let i = 1; i < 16 && !(await until(collect, 2500)); i++) i % 5 ? await next(collect) : await toTop();
     let count = 0;
@@ -283,7 +289,7 @@ window.feenerRun = async function (job, post) {
         const r = await review(c, job.scan[c.id], today, deadline);
         if (!job.scan[c.id] && !r.ended && r.n === null && r.run < 3 || r.group && !job.scan[c.id] && r.run < 3 && r.n < 3) continue;
         count++;
-        post({ t: 'streak', name: (groupChat(c) ? c.coreInfo && c.coreInfo.name : names.get(c.id)) || '', user: known[c.id] || '', ...r });
+        post({ t: 'streak', name: (groupChat(c) ? c.coreInfo && c.coreInfo.name : names.get(c.id)) || '', user: users.get(c.id) || known[c.id] || '', ...r });
       } catch (e) { log('Could not read one chat: ' + e.message); }
     }
     log('Read ' + count + ' streaks in ' + Math.round((Date.now() - began) / 1000) + ' s');
@@ -314,9 +320,10 @@ window.feenerRun = async function (job, post) {
   let lastSend = 0, opened = 0;
   const target = (test) => [...pending.values()].find(test);
   const byChat = (id) => target((t) => t.chat && t.chat === id);
+  const named = (user) => user && target((t) => !t.group && norm(t.name) === user);
 
   const handle = async (row, pick) => {
-    const id = idOf(row), title = titleOf(row), permanent = !!row.dataset.convId;
+    const id = idOf(row), title = titleOf(row), user = userOf(row), permanent = !!row.dataset.convId;
     const t0 = Date.now();
     const chat = await openRow(row, id, title, isGroup(row));
     log('Opened chat ' + ++opened + ' in ' + (Date.now() - t0) + ' ms');
@@ -325,13 +332,13 @@ window.feenerRun = async function (job, post) {
     if (!chat) {
       log('Chat did not open in time');
       // Not the same as "not found", which turns a friend off after three runs.
-      const t = pick || byChat(id) || target((t) => t.group ? isGroup(row) !== false && norm(t.name) === norm(title) : permanent && known[id] === norm(t.name));
+      const t = pick || byChat(id) || target((t) => t.group && isGroup(row) !== false && norm(t.name) === norm(title)) || permanent && named(known[id]) || named(user);
       if (t) { pending.delete(t.key); post({ t: 'result', key: t.key, status: 'error', error: 'Chat did not open' }); }
       return;
     }
     // A known chat ID is proof of who this is, even if the friend has changed their username since.
     let t = pick || byChat(id) || (chat.group ? target((t) => t.group && norm(t.name) === norm(title))
-      : target((t) => !t.group && permanent && known[id] === norm(t.name)) || target((t) => !t.group && norm(t.name) === chat.user));
+      : permanent && named(known[id]) || named(chat.user));
     if (pick && !chat.group) t = null;
     if (!chat.group && known[id] !== chat.user && (chat.user || permanent && !(id in known))) {
       if (t && permanent && norm(t.name) !== chat.user) post({ t: 'renamed', key: t.key, user: chat.user });
@@ -356,9 +363,9 @@ window.feenerRun = async function (job, post) {
   // Names can take most of a minute to load. A friend's chat that is already known by its ID can be opened without:
   // openRow then insists on the exact chat ID, and on the username if it is known.
   const early = new Set();   // tried that way without success
-  const knownFriend = (row) => { const id = row.dataset.convId; return isGroup(row) === false && !early.has(id) && (byChat(id) || known[id] && target((t) => !t.group && norm(t.name) === known[id])); };
+  const knownFriend = (row) => { const id = row.dataset.convId; return isGroup(row) === false && !early.has(id) && (byChat(id) || named(known[id]) || named(userOf(row))); };
 
-  // Goes through the list from the top, opening only rows that want(id, title, group, position) accepts.
+  // Goes through the list from the top, opening only rows that want({ id, title, group, user }, position) accepts.
   // Repeats while the list is still loading and needed() says it could still hold someone.
   const walk = async (needed, want) => {
     const passed = new Map();
@@ -369,9 +376,9 @@ window.feenerRun = async function (job, post) {
       while (pending.size) {
         const row = unseen();
         if (row) {
-          const id = idOf(row), title = titleOf(row), group = isGroup(row);
-          passed.set(id, { title, group });
-          if (!done.has(id) && want(id, title, group, passed.size)) await handle(row);
+          const id = idOf(row), title = titleOf(row), group = isGroup(row), chat = { id, title, group, user: userOf(row) };
+          passed.set(id, chat);
+          if (!done.has(id) && want(chat, passed.size)) await handle(row);
           if (!title && !done.has(id)) passed.delete(id);
           continue;
         }
@@ -386,14 +393,17 @@ window.feenerRun = async function (job, post) {
 
   await skipActiveGroups();
 
-  // 1: chats already known to belong to a target. 2: chats never identified.
-  const identified = new Set(Object.values(known));
-  const all = await walk(() => target((t) => t.group || t.chat || identified.has(norm(t.name))), (id, title, group) => byChat(id) || group !== false && target((t) => t.group && norm(t.name) === norm(title)) ||
-    group !== true && target((t) => !t.group && norm(t.name) === known[id]));
-  if (dmPending()) await walk(dmPending, (id, title, group) => group !== true && !(id in known));
+  // The first usernames come a moment after the names. Worth the wait when somebody can only be found by theirs.
+  const learned = new Set(Object.values(known));
+  if (target((t) => !t.group && !t.chat && !learned.has(norm(t.name)))) await until(() => rows().every((r) => isGroup(r) !== false || userOf(r)), 3000);
+  // 1: chats that belong to a target: by their ID, or by a username learned earlier or given in the list.
+  const all = await walk(() => pending.size, (c) => byChat(c.id) || c.group !== false && target((t) => t.group && norm(t.name) === norm(c.title)) || c.group !== true && (named(known[c.id]) || named(c.user)));
+  // Only where the list gives no username, chats have to be opened to find out. 2: those never identified.
+  const unsure = [...all.values()].some((c) => c.group !== true && !c.user);
+  if (unsure && dmPending()) await walk(dmPending, (c) => c.group !== true && (c.user ? named(c.user) : !(c.id in known)));
   // 3: a target may be a known chat under a new username. shortcut: checks only the 40 most recent chats, because
   // a friend who is gone for good would otherwise make every run open hundreds.
-  if (dmPending()) await walk(dmPending, (id, title, group, position) => group !== true && position <= 40);
+  if (unsure && dmPending()) await walk(dmPending, (c, position) => c.group !== true && (c.user ? named(c.user) : position <= 40));
 
   // Older versions accepted part of a group's name. Honour that only when it is unambiguous.
   for (const t of [...pending.values()].filter((t) => t.group)) {
