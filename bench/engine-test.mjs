@@ -127,6 +127,10 @@ const tests = {
     const r = await run(newDriver, 'chats=20&ack=60000', job([dm(4)]));
     assert.match(r.results.user_4, /^unconfirmed/);
   },
+  async 'a message TikTok marks as received counts as sent'() {
+    const r = await run(newDriver, 'chats=20&received', job([dm(4)]));
+    assert.equal(r.results.user_4, 'sent');
+  },
   async 'without page data the text-based checks still work'() {
     const r = await run(newDriver, 'chats=40&plain&fail=user_4', job([dm(4), dm(35), grp(19)]));
     assert.match(r.results.user_4, /rejected/); assert.deepEqual(r.sent.map((s) => s.to).sort(), ['Group 19', 'user_35']);
@@ -139,6 +143,14 @@ const tests = {
   async 'a list shorter than the screen works'() {
     const r = await run(newDriver, 'chats=4', job([dm(1), { ...dm(0), key: 'ghost', name: 'ghost' }], { known: { ...learnedFor(4), 'x': 'ghost' } }));
     assert.equal(r.results.user_1, 'sent'); assert.match(r.results.ghost, /^notfound/);
+  },
+  async 'known friends are messaged before TikTok has loaded the names'() {
+    const r = await run(newDriver, 'chats=60&names=60000', job([dm(2), dm(35), dm(58)], { known: learnedFor(60) }));
+    assert.deepEqual(r.sent.map((s) => s.to).sort(), ['user_2', 'user_35', 'user_58']); assert.equal(r.opened, 3); assert.ok(r.ms < 30000, r.ms + ' ms');
+  },
+  async 'without a name, a chat whose username does not match is left until the name is there'() {
+    const r = await run(newDriver, 'chats=20&names=15000', job([{ ...dm(5), key: 'k', name: 'old_name' }, dm(7)], { known: { ...learnedFor(20), '0:1:5': 'old_name' } }));
+    assert.deepEqual(r.sent.map((s) => s.to), ['user_7', 'user_5']); assert.equal(r.renamed.user, 'user_5');
   },
   async 'the app hears from the engine during a long search'() {
     const r = await run(newDriver, 'chats=350&grow=1500&names=1500', job([dm(348), { ...dm(0), key: 'ghost', name: 'ghost' }], { known: { ...learnedFor(350), 'x': 'ghost' } }));

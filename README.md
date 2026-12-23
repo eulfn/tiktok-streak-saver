@@ -30,7 +30,7 @@ alarm -> foreground service -> tiktok.com/messages in a hidden WebView -> engine
 ```
 
 - `engine.js` is loaded once per run and goes through the chat list for all friends together.
-- Chats are recognised by TikTok's conversation ID, not by nickname. The first run opens chats to learn which ID belongs to which username. Later runs go straight to the right ones.
+- Chats are recognised by TikTok's conversation ID, not by nickname. The first run opens chats to learn which ID belongs to which username. Later runs go straight to the right ones, even while TikTok is still loading the list.
 - The open chat is checked again right before sending, and a message counts as sent only when TikTok says so. If the outcome is unknown, Feener reports it and does not send again.
 - A friend is due based on the hours since their last message, not on the calendar date.
 
@@ -38,11 +38,12 @@ TikTok can change its page at any time. When that breaks something, Feener stops
 
 ## Compared with 4.1.0
 
-Measured on an Android 14 emulator with 20 friends and 50 past runs.
+The first row is from a real phone with 14 friends and about 350 chats. The rest is from an Android 14 emulator with 20 friends and 50 past runs.
 
 | | 4.1.0 | 5.0.0 |
 |---|---|---|
-| APK | 29.1 MB | 66 KB |
+| Daily run | 370 s, app open | about 100 s, in the background |
+| APK | 29.1 MB | 67 KB |
 | Installed app | 59.5 MB | 0.2 MB |
 | App start | 3.6 s | 1.4 s |
 | Memory, home screen | 161 MB | 23 MB |

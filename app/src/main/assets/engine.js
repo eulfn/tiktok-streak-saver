@@ -107,7 +107,10 @@ window.feenerRun = async function (job, post) {
     if (isOpen(id) !== null) {
       if (!(await until(() => isOpen(id) && shows(), 5000))) return null;
       header = $(HEADER);
+      if (!title && !(await until(() => userIn(header) === known[id], 3000))) return null;
       if (!group) await until(() => userIn(header), 3000);
+    } else if (!title) {
+      return null;
     } else {
       // "Nick 1" is also part of "Nick 10", so an unchanged header only counts once it has had time to update.
       header = await until(() => signature() !== before && shows(), before.includes(want) ? 1500 : 5000) || shows();
@@ -148,7 +151,7 @@ window.feenerRun = async function (job, post) {
   const nameOf = (bubble) => { const m = messageOf(bubble); return m ? m.clientId : bubble; };
   const stateOf = (bubble) => {
     const m = bubble && messageOf(bubble);
-    if (m) return m.isFailed || m.isRejected || m.isSelfVisible ? 'failed' : m.isSucceeded ? 'sent' : 'sending';
+    if (m) return m.isFailed || m.isRejected || m.isSelfVisible ? 'failed' : m.isSucceeded || m.isReceived ? 'sent' : 'sending';
     return bubble && (/fail|error/i.test(bubble.className) || $('[class*="Fail"], [class*="fail"], [class*="Error"]', bubble)) ? 'failed' : 'unknown';
   };
 
@@ -196,6 +199,7 @@ window.feenerRun = async function (job, post) {
     const t0 = Date.now();
     const chat = await openRow(row, id, title, isGroup(row));
     log('Opened chat ' + ++opened + ' in ' + (Date.now() - t0) + ' ms');
+    if (!chat && !title) return early.add(id);   // looked at again once its name is there
     done.add(id);
     if (!chat) {
       log('Chat did not open in time');
@@ -215,18 +219,23 @@ window.feenerRun = async function (job, post) {
     }
     if (!t) return;
     await sleep(Math.max(0, lastSend + job.paceMs - Date.now()));
-    const stillOpen = () => { const h = $(HEADER); return isOpen(id) !== false && !!h && (chat.group || userIn(h) === chat.user) && norm(h.textContent).includes(norm(title)); };
+    const stillOpen = () => { const h = $(HEADER); return (title ? isOpen(id) !== false : isOpen(id)) && !!h && (chat.group || userIn(h) === chat.user) && norm(h.textContent).includes(norm(title)); };
     const [status, error] = stillOpen() ? await deliver(t, stillOpen) : ['error', 'Chat changed before sending'];
     lastSend = Date.now();
     pending.delete(t.key);
     post({ t: 'result', key: t.key, status, error });
   };
 
+  // Names can take most of a minute to load. A friend's chat that is already known by its ID can be opened without:
+  // openRow then insists on the exact chat ID and username.
+  const early = new Set();   // tried that way without success
+  const knownFriend = (row) => { const id = row.dataset.convId; return isGroup(row) === false && known[id] && !early.has(id) && target((t) => !t.group && norm(t.name) === known[id]); };
+
   // Goes through the list from the top, opening only rows that want(id, title, group, position) accepts.
   // Repeats while the list is still loading and needed() says it could still hold someone.
   const walk = async (needed, want) => {
     const passed = new Map();
-    const unseen = () => rows().find((r) => titleOf(r) && !passed.has(idOf(r)));
+    const unseen = () => rows().find((r) => !passed.has(idOf(r)) && (titleOf(r) || knownFriend(r)));
     for (;;) {
       await toTop();
       nameless = false;
@@ -236,6 +245,7 @@ window.feenerRun = async function (job, post) {
           const id = idOf(row), title = titleOf(row), group = isGroup(row);
           passed.set(id, { title, group });
           if (!done.has(id) && want(id, title, group, passed.size)) await handle(row);
+          if (!title && !done.has(id)) passed.delete(id);
           continue;
         }
         nameless = nameless || rows().some((r) => !titleOf(r));

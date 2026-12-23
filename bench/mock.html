@@ -8,6 +8,7 @@
   Names, conversation IDs and React state follow the live page as seen on 2026-12-22. ?plain leaves out the
   IDs and React state, to test the fallbacks. ?grow=ms loads the list in steps, some chats above ones already
   shown, and ?names=ms makes each chat appear before its name does; the live page did this on 2026-12-23.
+  ?received ends messages in "received", the state after "succeeded", as 3 of 14 real ones did.
 -->
 <style>
   #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
@@ -111,7 +112,7 @@
     box.textContent = '';
     setTimeout(function () {
       var m = { text: text, failed: chat.user !== '' && chat.user === failFor, clientId: Math.random(), isFromMe: true, flightStatus: 1 };
-      setTimeout(function () { m.isFailed = m.failed; m.isSucceeded = !m.failed; }, num('ack', 100));
+      setTimeout(function () { m.isFailed = m.failed; m[q.has('received') ? 'isReceived' : 'isSucceeded'] = !m.failed; }, num('ack', 100));
       chat.msgs.push(m);
       if (mock.current === chat) bubble(m);
       if (m.failed) return;
