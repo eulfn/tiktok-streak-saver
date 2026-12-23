@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- TikTok Brand Colors -->
-    <color name="colorPrimary">#FE2C55</color>
-    <color name="colorPrimaryDark">#161823</color>
-    <color name="colorAccent">#FE2C55</color>
-    <color name="splash_bg">#FFFFFF</color>
-</resources>
