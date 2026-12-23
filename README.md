@@ -44,19 +44,22 @@ TikTok can change its page at any time. When that breaks something, Feener stops
 
 ## Compared with 4.1.0
 
-The daily run was measured on a real phone (realme RMX3999, Android 16) with 14 friends and about 350 chats, started in the background without sending: one run of 4.1.0, and the median of three of 5.0.0. The rest is from an Android 14 emulator with 20 friends and 50 past runs.
+The daily run was measured on a real phone (realme RMX3999, Android 16) with 14 friends and about 350 chats, started in the background without sending: one run of 4.1.0, and the median of three of 5.0.0, before it also read the streaks. The rest is from an Android 14 emulator, one version right after the other, with 20 friends and 50 past runs.
 
 | | 4.1.0 | 5.0.0 |
 |---|---|---|
 | Daily run | 309 s | 54 s |
 | CPU time for that run | 246 s | 75 s |
 | Data for that run, up and down | 13.7 MB | 3.5 MB |
-| APK | 29.1 MB | 68 KB |
-| Installed app | 59.5 MB | 0.2 MB |
-| App start | 3.6 s | 1.4 s |
-| Memory, home screen | 161 MB | 23 MB |
-| CPU while the home screen is idle, 20 s | 350 ms | 0 ms |
+| APK | 29.1 MB | 0.2 MB |
+| Installed app | 59.5 MB | 0.5 MB |
+| App start | 1.7 s | 0.8 s |
+| Memory, home screen | 160 MB | 31 MB |
+| CPU for 10 s with the app open | 0.1 s | 1.4 s |
+| CPU for 10 s in the background | 0.08 s | 0 s |
 | Saved settings and history | 348 KB | 16 KB |
+
+With the app open, 5.0.0 uses more CPU than 4.1.0, because its picture moves. It stops as soon as the app is not in front, and it follows the phone's setting for less motion.
 
 During a run most of the memory and CPU goes to TikTok's own page, which Feener cannot shrink. Feener also waits 3 seconds between friends on purpose, to protect your account.
 
