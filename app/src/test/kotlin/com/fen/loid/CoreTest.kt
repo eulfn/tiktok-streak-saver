@@ -223,6 +223,22 @@ class CoreTest {
     }
 
     /** The colours move all day long, so no single screenshot can show that text stays readable. 4.5 is the WCAG AA limit. */
+    @Test fun `profile pictures are loaded once, again only when changed, and go with the friend`() {
+        val dir = java.nio.file.Files.createTempDirectory("faces").toFile(); val loaded = java.util.Collections.synchronizedList(mutableListOf<String>())
+        fun sync(chats: Map<String, String>, works: Boolean = true) { loaded.clear(); Faces.sync(dir, chats.keys.toList(), { chats[it].orEmpty() }) { loaded += it; if (works) it.toByteArray() else throw java.io.IOException() } }
+        fun kept() = dir.listFiles()!!.map { it.name.substringBefore('.') to it.readText() }.toMap()
+        val a = "0:1:12:34"; val b = "0:1:12:345"; val group = "7:2:../../x"
+        sync(mapOf(a to "https://p16.x.com/av/1.jpeg?sig=1", b to "https://p16.x.com/av/2.jpeg?sig=1", group to "https://im.x.com/g/3?sig=1", "" to "https://p16.x.com/av/9.jpeg"))
+        assertEquals(setOf("0_1_12_34", "0_1_12_345", "7_2_______x"), kept().keys); assertEquals(3, loaded.size)
+        sync(mapOf(a to "https://p19.x.com/av/1.jpeg?sig=2", b to "", group to "http://im.x.com/g/4"))   // another server and signature, not seen this time, not encrypted
+        assertEquals(emptyList<String>(), loaded.toList()); assertEquals(3, kept().size)
+        sync(mapOf(a to "https://p16.x.com/av/5.jpeg?sig=3", b to "https://p16.x.com/av/2.jpeg?sig=3", group to ""), works = false)
+        assertEquals("https://p16.x.com/av/1.jpeg?sig=1", kept()["0_1_12_34"])                          // no connection: the old one stays
+        sync(mapOf(a to "https://p16.x.com/av/5.jpeg?sig=4", b to "https://p16.x.com/av/2.jpeg?sig=4"))   // changed; the group was removed
+        assertEquals(mapOf("0_1_12_34" to "https://p16.x.com/av/5.jpeg?sig=4", "0_1_12_345" to "https://p16.x.com/av/2.jpeg?sig=1"), kept()); assertEquals(1, loaded.size)
+        assertEquals(2, dir.listFiles()!!.size); dir.deleteRecursively()
+    }
+
     @Test fun `text is readable at every time of day`() {
         for (dark in listOf(false, true)) for (i in 0 until 96) Palette.at(i / 4f, dark).run {
             fun check(what: String, a: Int, b: Int, least: Double = 4.5) = assertTrue("$what at ${i / 4f}, dark $dark: ${Palette.contrast(a, b)}", Palette.contrast(a, b) >= least)

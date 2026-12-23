@@ -25,6 +25,7 @@ const newDriver = (job) => `${engine}
     if (m.t === 'next') (out.next ||= []).push(m.key + ' then ' + m.after);
     if (m.t === 'log') out.logs.push(m.m);
     if (m.t === 'streak') (out.streaks ||= {})[m.name] = m;
+    if (m.t === 'faces') out.faces = m.urls;
     if (m.t === 'done') { out.done = m; done(); }
   }).catch((e) => { out.crash = String(e.stack); done(); }); })();`;
 
@@ -288,6 +289,18 @@ const tests = {
     assert.equal(after.results.user_4, 'sent'); assert.equal(after.streaks['Nick 4'].me, true); assert.ok(after.ms < 8000, after.ms + ' ms');
     const quiet = await look({ 90: '-x6 bx9' }, { '0:1:90': { n: 50, day: today() - 7 } });
     assert.deepEqual(Object.values(quiet.streaks).map((s) => s.idle), [4]);                        // a known one is waited for, or it would never end
+  },
+  async 'pictures come along with the streaks, and only missing ones are searched for'() {
+    const goal = 'b bx9 b:goal/10', known = Object.fromEntries(['0:1:2', '0:1:45', '7:2:49'].map((id) => [id, { n: 20, day: today() - 1 }]));
+    const look = (extra) => run(newDriver, 'chats=60&streaks=' + encodeURIComponent(`2=${goal};45=${goal};49=${goal}`), job([], extra));
+    const missing = await look({ scan: known, bare: ['0:1:45', '7:2:49'] });
+    for (const id of ['0:1:2', '0:1:45', '7:2:49']) assert.match(missing.faces[id], new RegExp('\\?' + id.split(':')[2] + '$'));
+    const complete = await look({ scan: known, bare: [] });
+    assert.ok(complete.faces['0:1:2'] && !('0:1:45' in complete.faces), 'scrolled although nothing was missing'); assert.ok(complete.ms < 2500, complete.ms + ' ms');
+    const first = await run(newDriver, 'chats=60&streaks=' + encodeURIComponent('0=-x9 b;49=' + goal), job([], { scan: {} }));   // a new group
+    assert.deepEqual(Object.keys(first.streaks), ['Group 49']); assert.ok(first.faces['7:2:49']);
+    const sent = await run(newDriver, 'chats=60&streaks=' + encodeURIComponent('44=-x9 b;45=-x9 b'), job([dm(45)], { scan: {} }));   // no streak, but their row was passed
+    assert.equal(sent.results.user_45, 'sent'); assert.ok(sent.faces['0:1:45']);
   },
   async 'several chats are read at the same time'() {
     const ids = [0, 1, 2, 3, 4, 5, 6, 7], r = await scan(Object.fromEntries(ids.map((i) => [i, 'b bx290 b:goal/3'])));

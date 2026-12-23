@@ -1,7 +1,8 @@
 // Drives tiktok.com/messages. Injected once per run; one shared pass over the chat list serves every target.
-// job:  { targets: [{ key, chat, name, group, message, ifQuiet }], known: { chatId: username }, paceMs, dryRun, scan }
+// job:  { targets: [{ key, chat, name, group, message, ifQuiet }], known: { chatId: username }, paceMs, dryRun, scan, bare }
 //       ifQuiet: only send when nobody has written in that group today. scan: { chatId: { n, day } }, the last known streaks
-// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'done', ... }
+//       bare: IDs of friends' chats the app has no picture for
+// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'faces' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
@@ -94,6 +95,9 @@ window.feenerRun = async function (job, post) {
     });
     log('No usernames in the list. Beside a name: ' + ([...fields].filter(Boolean).join(' | ') || 'nothing'));
   };
+  // Chat ID -> address of the profile picture, '' for a row without one. TikTok shows it at the same moment as the name.
+  const faces = {};
+  const see = (row) => { const img = $('img', row); faces[idOf(row)] = img && img.getAttribute('src') || faces[idOf(row)] || ''; };
   let listEl = null;
   const scroller = () => {
     if (listEl && listEl.isConnected) return listEl;
@@ -337,32 +341,37 @@ window.feenerRun = async function (job, post) {
       const news = messages(c).some((m) => isNote(m) && fresh(m) && /streak/.test(m.scene));   // it may have ended just now
       if (base || news || (groupChat(c) ? recent.length : new Set(recent.map(isMine)).size > 1)) picked.push(c);
     });
-    // Only rows on screen have a nickname, but chats with a streak are recent and so at the top of the list. For the
-    // streaks it knows, the app has the name already.
+    // Only rows on screen have a nickname and a picture, but chats with a streak are recent and so at the top of the list.
+    // For the streaks it knows, the app has the name already.
     const names = new Map(), users = new Map(), unknown = picked.filter((c) => !groupChat(c) && !job.scan[c.id]);
-    const collect = () => { rows().forEach((r) => { if (titleOf(r) && !users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } }); return unknown.every((c) => names.has(c.id)); };
-    const titles = (async () => {
-      if (collect() && !unknown.length) return;
+    const collect = () => rows().filter(titleOf).forEach((r) => { see(r); if (!users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } });
+    const search = async (found) => {
+      const all = () => { collect(); return found(); };
       await toTop();
-      await usernames();
       for (let i = 1; i < 16; i++) {
-        await until(() => collect() || rows().every(titleOf), 2500);
-        if (collect()) return;
-        i % 5 ? await next(collect) : await toTop();
+        await until(() => all() || rows().every(titleOf), 2500);
+        if (all()) return;
+        i % 5 ? await next(all) : await toTop();
       }
-    })();
-    let count = 0;
+    };
+    collect();
+    const titles = !unknown.length ? null : toTop().then(usernames).then(() => search(() => unknown.every((c) => names.has(c.id))));
+    const shown = [];
     await each(picked.sort((a, b) => groupChat(a) - groupChat(b)), async (c) => {
       try {
         const r = await review(c, job.scan[c.id], today, deadline);
         if (!job.scan[c.id] && !r.ended && r.n === null && r.run < 3 || r.group && !job.scan[c.id] && r.run < 3 && r.n < 3) return;
         if (!job.scan[c.id]) await titles;
-        count++;
+        shown.push(c.id);
         post({ t: 'streak', name: (groupChat(c) ? c.coreInfo && c.coreInfo.name : names.get(c.id)) || '', user: users.get(c.id) || known[c.id] || '', ...r });
       } catch (e) { log('Could not read one chat: ' + e.message); }
     });
-    log('Read ' + count + ' streaks in ' + Math.round((Date.now() - began) / 1000) + ' s');
-    post({ t: 'scanned', count });
+    log('Read ' + shown.length + ' streaks in ' + Math.round((Date.now() - began) / 1000) + ' s');
+    post({ t: 'scanned', count: shown.length });
+    const bare = shown.filter((id) => !(id in faces) && (!job.scan[id] || (job.bare || []).includes(id)));
+    if (bare.length) { await titles; await search(() => bare.every((id) => id in faces)); }
+    const me = $('[data-e2e="nav-profile"] img');
+    post({ t: 'faces', urls: { ...faces, me: me && me.getAttribute('src') || '' } });
   };
 
   // A group streak only needs somebody to write, so a group that is already active today is left alone.
@@ -451,6 +460,7 @@ window.feenerRun = async function (job, post) {
         if (row) {
           const id = idOf(row), title = titleOf(row), group = isGroup(row), chat = { id, title, group, user: userOf(row) };
           passed.set(id, chat);
+          if (title) see(row);
           if (!done.has(id) && want(chat, passed.size)) await handle(row);
           if (!title && !done.has(id)) passed.delete(id);
           continue;

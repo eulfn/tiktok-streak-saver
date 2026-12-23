@@ -41,6 +41,7 @@ alarm -> foreground service -> tiktok.com/messages in a hidden WebView -> engine
 - TikTok counts days, so with a daily time every friend gets one message per calendar day. If you already sent by hand, that day's run leaves them out, unless waiting for the next one could leave out a day. With the 23-hour cycle a friend is due again after half a cycle.
 - TikTok's website does not show streaks. Feener counts them itself, from the notes TikTok puts in a chat when a streak reaches a goal, ends or is restored, plus the days since then on which you both wrote. Checked against 171 of those notes, 151 counts were exact and the others 1 to 3 days too low. A streak that has no note yet is listed without a number.
 - Reading a chat this way does not mark it as read. The first look at a chat may load older messages; later ones only load what is new.
+- Profile pictures of friends and groups are loaded from TikTok once, kept on the phone, and only loaded again when somebody changes theirs. They are not part of Android's backup.
 
 TikTok can change its page at any time. When that breaks something, Feener stops with an error instead of guessing.
 

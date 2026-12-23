@@ -24,6 +24,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * Opens TikTok's chat page once, does one job, then stops: [SEND] messages the due friends, [CHECK] is the evening look at who
@@ -131,7 +133,16 @@ class StreakService : Service() {
         }).apply {
             // Must be attached before the page loads, or the page never sees it.
             addJavascriptInterface(object {
-                @JavascriptInterface fun post(json: String) { main.post { if (mine == generation) receive(JSONObject(json)) } }
+                @JavascriptInterface fun post(json: String) {
+                    val m = JSONObject(json)
+                    main.post { if (mine == generation) receive(m) }
+                    if (m.text("t") != "faces") return
+                    // Loaded right here on the page's own thread, so that the run waits and the phone stays awake. Asked on the
+                    // main thread, because that has then dealt with everybody who was found just before.
+                    val chats = FutureTask { if (mine == generation) store.friends().map { it.chat } else null }
+                    main.post(chats)
+                    runCatching { chats.get(5, TimeUnit.SECONDS) }.getOrNull()?.let { Faces.update(this@StreakService, it, m.getJSONObject("urls")) }
+                }
             }, "StreakApp")
             loadUrl(TikTokWeb.MESSAGES)
         }
@@ -141,6 +152,7 @@ class StreakService : Service() {
         val job = JSONObject()
             .put("targets", JSONArray(pending.values.map { JSONObject().put("key", it.id).put("chat", it.chat).put("name", it.target).put("group", it.group).put("message", messages[it.id]).put("ifQuiet", mode == CHECK) }))
             .put("scan", JSONObject().apply { store.streaks().forEach { put(it.chat, it.base()) } }).put("scanMs", SCAN_MS)
+            .put("bare", JSONArray(store.friends().map { it.chat }.filter { it.isNotEmpty() && !Faces.has(this, it) }))
             .put("known", store.knownChats()).put("paceMs", PACE_MS).put("dryRun", BuildConfig.DRY_RUN)
         val engine = assets.open("engine.js").bufferedReader().use { it.readText() }
         val post = "(m) => StreakApp.post(JSON.stringify(m))"

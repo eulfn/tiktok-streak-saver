@@ -3,10 +3,14 @@ package com.fen.loid
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorFilter
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ComposeShader
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -29,14 +33,26 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
-/** A friend as a soft coloured circle with their first letter, always in the same colour. */
+/** A friend's picture from TikTok, cut round. Until there is one: a soft coloured circle with their first letter, always in the same colour. */
 class Avatar(context: Context, friend: Friend, private val grey: Boolean = false) : Drawable() {
     private val colors = Palette.person(friend.chat.ifEmpty { friend.target })
     private val letter = friend.label.codePoints().toArray().let { all -> String(Character.toChars(Character.toUpperCase(all.firstOrNull(Character::isLetterOrDigit) ?: all.firstOrNull() ?: '?'.code))) }
     private val icon = if (friend.group) context.getDrawable(R.drawable.i_users_fill)!!.mutate() else null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.get(context, 800); textAlign = Paint.Align.CENTER }
+    private val face = Faces.of(context, friend.chat)
+    private val place = Matrix()
+    private val print = face?.let { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        shader = BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        if (grey) { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }); alpha = 130 }
+    } }
     override fun draw(c: Canvas) {
         val b = bounds; val r = minOf(b.width(), b.height()) / 2f
+        if (face != null) {
+            val s = 2 * r / minOf(face.width, face.height)
+            place.setScale(s, s); place.postTranslate(b.exactCenterX() - face.width * s / 2, b.exactCenterY() - face.height * s / 2)
+            print!!.shader.setLocalMatrix(place)
+            return c.drawCircle(b.exactCenterX(), b.exactCenterY(), r, print)
+        }
         paint.color = if (grey) mix(colors[0], 0xFFBFC3CB.toInt(), .8f) else colors[0]
         c.drawCircle(b.exactCenterX(), b.exactCenterY(), r, paint)
         paint.color = if (grey) 0xFF55595F.toInt() else colors[1]

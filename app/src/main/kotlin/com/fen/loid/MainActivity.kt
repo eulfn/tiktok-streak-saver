@@ -9,8 +9,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
@@ -752,8 +750,9 @@ class MainActivity : Activity() {
                 val update = result.getOrNull()
                 when {
                     update != null -> if (!quiet || sheet == null) open { s ->
-                        heading("Feener ${update.version} is here", update.notes.replace(Regex("[#*`]+ ?"), "").trim())
+                        heading("Feener ${update.version} is here")
                         addFull(go("Install") { s.dismiss(); install(update) }, 4); addFull(go("Later", Kind.QUIET) { s.dismiss() })
+                        addFull(muted(update.notes.replace(Regex("[#*`]+ ?"), "").trim(), 16).apply { setPadding(dp(4), dp(12), dp(4), 0) })   // last, or long notes would push the buttons off the screen
                     }
                     quiet -> {}
                     result.isSuccess -> tell("You have the newest version", "Feener ${BuildConfig.VERSION_NAME}")
@@ -829,18 +828,10 @@ class MainActivity : Activity() {
     private fun photo(size: Int) = ImageView(this).apply {
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)); scaleType = ImageView.ScaleType.CENTER_CROP
         background = rounded(look.line, size / 2); outlineProvider = ViewOutlineProvider.BACKGROUND; clipToOutline = true
-        val file = File(store.photo)
-        if (store.photo.isEmpty() || !file.exists() || runCatching { setImageBitmap(thumbnail(file, dp(size))) }.isFailure) setImageResource(R.drawable.ic_foreground)
+        // One picked by hand comes before the one from TikTok
+        val picked = File(store.photo).takeIf { store.photo.isNotEmpty() && it.exists() }?.let { runCatching { Faces.thumbnail(it, dp(size)) }.getOrNull() }
+        (picked ?: Faces.of(context, Faces.ME))?.let(::setImageBitmap) ?: setImageResource(R.drawable.ic_foreground)
     }
-
-    /** Decodes at display size; a phone photo at full size would take about 50 MB of memory. */
-    private fun thumbnail(file: File, px: Int) =
-        if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { d, info, _ -> d.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / px)) }
-        else BitmapFactory.Options().run {
-            inJustDecodeBounds = true; BitmapFactory.decodeFile(file.path, this)
-            inJustDecodeBounds = false; inSampleSize = maxOf(1, minOf(outWidth, outHeight) / px)
-            BitmapFactory.decodeFile(file.path, this)
-        }
 
     companion object {
         const val INSTALL_RESULT = "com.fen.loid.INSTALL_RESULT"

@@ -16,9 +16,9 @@ object Updater {
     const val PAGE = "https://github.com/eulfn/tiktok-streak-saver/releases/latest"
     private const val API = "https://api.github.com/repos/eulfn/tiktok-streak-saver/releases/latest"
 
-    private fun connect(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+    fun connect(url: String, agent: String = "Feener") = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 10_000; readTimeout = 30_000
-        setRequestProperty("User-Agent", "Feener")
+        setRequestProperty("User-Agent", agent)
         if (responseCode != 200) throw java.io.IOException("HTTP $responseCode")
     }
 

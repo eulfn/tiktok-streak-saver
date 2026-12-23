@@ -118,6 +118,7 @@
       if (!plain) row.setAttribute('data-conv-id', chat.conv.id);
       react(row, chat.conv);
       row.innerHTML = '<img><p class="PInfoNickname"></p><p class="PInfoExtractTime"></p>';
+      if (chat.named) row.children[0].setAttribute('src', (q.get('pics') || 'about:blank?') + chat.id);   // like the live page: together with the name
       row.children[1].textContent = chat.named ? chat.title : '';
       row.children[2].textContent = chat.preview;
       var who = q.has('mixed') ? chats[(i + 1) % chats.length] : chat;
