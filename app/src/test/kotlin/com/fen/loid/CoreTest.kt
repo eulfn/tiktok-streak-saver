@@ -82,6 +82,13 @@ class CoreTest {
         for (h in 1..3) assertFalse(Schedule.due(at("2026-05-15 08:00") + h * hour, at("2026-05-15 08:01"), 23, true, 8, 0))
     }
 
+    @Test fun `sending by hand at noon does not send again in the evening`() {
+        val noon = at("2026-05-15 12:00")
+        assertFalse(Schedule.due(at("2026-05-15 19:00"), noon, 23, true, 19, 0))
+        assertTrue(Schedule.due(at("2026-05-16 19:00"), noon, 23, true, 19, 0))
+        assertTrue(Schedule.due(at("2026-05-15 23:50"), noon + hour, 23, true, 23, 50))   // tomorrow's run may reach this friend only after midnight
+    }
+
     @Test fun `reads friends saved by 4x`() {
         val f = Friend.listFrom("""[ { "Id": "a1", "Username": "some.one", "DisplayName": "Some One", "IsEnabled": true, "LastMessageSent": "2026-05-15T04:01:22.1234567+07:00",
             "SuccessCount": 12, "FailureCount": 1, "ConsecutiveFailures": 0, "IsGroup": false }, { "Id": "g", "Username": "", "DisplayName": "Fam", "IsEnabled": false, "LastMessageSent": null, "IsGroup": true } ]""")
@@ -101,10 +108,78 @@ class CoreTest {
         assertEquals(1, runs[0].sent); assertEquals(2, runs[0].total); assertEquals(listOf("b"), runs[0].failed); assertEquals(312_000, runs[0].durationMs)
     }
 
-    @Test fun `fifty runs stay small`() {
-        val runs = List(80) { Run(at("2026-05-15 09:00"), 60_000, 19, 20, "", listOf("friend_user_001")) }
+    @Test fun `the history stays small`() {
+        val runs = List(100) { Run(at("2026-05-15 09:00"), 60_000, 19, 20, "", listOf("friend_user_001"), listOf("Not found in your chats")) }
         val json = Run.listToJson(runs)
-        assertEquals(50, Run.listFrom(json).size); assertTrue("${json.length} bytes", json.length < 5_000)
+        assertEquals(80, Run.listFrom(json).size); assertTrue("${json.length} bytes", json.length < 10_000)
+        assertEquals("Not found in your chats", Run.listFrom(json)[0].why.single())
+    }
+
+    @Test fun `days without a miss`() {
+        fun play(vararg runs: Pair<Int, Boolean>): Int { var n = 0; var last = 0; for ((day, ok) in runs) { n = Schedule.cleanDays(n, last, day, ok); last = if (ok) day else if (last == day) day - 1 else last }; return n }
+        assertEquals(3, play(10 to true, 11 to true, 12 to true))
+        assertEquals(3, play(10 to true, 11 to true, 11 to true, 12 to true))                 // two runs in one day
+        assertEquals(3, play(10 to true, 11 to true, 12 to false, 12 to false, 12 to true))   // a retry saved the day
+        assertEquals(3, play(10 to true, 11 to true, 12 to true, 12 to false, 12 to true))    // good, bad, good again
+        assertEquals(1, play(10 to true, 11 to false, 12 to true))
+        assertEquals(1, play(10 to true, 12 to true))                                         // the phone was off for a day
+    }
+
+    @Test fun `the calendar shows how each day ended`() {
+        fun run(s: String, sent: Int, total: Int, vararg failed: String) = Run(at(s), 1, sent, total, "", failed.toList())
+        val runs = listOf(run("2026-05-15 10:00", 1, 1), run("2026-05-15 09:00", 13, 14, "a"), run("2026-05-14 09:00", 14, 14), run("2026-05-13 09:00", 10, 14, "a", "b", "c", "d"))
+        val today = Dates.day(at("2026-05-15 12:00"))
+        assertTrue(Run.byDay(runs)[today]!!.first.ok); assertEquals(14, Run.byDay(runs)[today]!!.second)   // the retry was about one friend, the day about 14
+        assertEquals(2, Run.cleanDays(runs, today)); assertEquals(2, Run.cleanDays(runs, today + 1)); assertEquals(0, Run.cleanDays(runs, today + 2))
+    }
+
+    private fun streak(n: Int?, me: Boolean, them: Boolean, day: Int = -1, idle: Int = 1, ended: Boolean = false, till: Long = 0, group: Boolean = false, seen: String = "2026-05-15 20:00") =
+        Streak("c", group, "Nick", "user", n, Dates.day(at(seen)) + day, false, ended, till, me, them, idle, mapOf(Dates.day(at(seen)) to (if (me) 1 else 0) + (if (them) 2 else 0)), at(seen))
+
+    @Test fun `a streak goes up once both have written today`() {
+        assertEquals(204, streak(204, me = true, them = false).count); assertEquals(205, streak(204, me = true, them = true).count)
+        assertEquals(204, streak(204, me = true, them = true, day = 0).count)        // the note is from today, so today is already in it
+        assertEquals(12, streak(11, me = false, them = true, group = true).count)    // in a group anyone will do
+        assertEquals(null, streak(null, me = true, them = true).count)
+    }
+
+    @Test fun `who still has to write today`() {
+        val evening = at("2026-05-15 20:05"); val nextDay = at("2026-05-16 08:00")
+        assertTrue(streak(9, me = true, them = false).waitsForThem(evening)); assertFalse(streak(9, me = true, them = true).waitsForThem(evening))
+        assertTrue(streak(9, me = false, them = true).waitsForMe(evening))
+        assertFalse(streak(9, me = true, them = false).waitsForThem(nextDay)); assertFalse(streak(9, me = false, them = false).waitsForMe(nextDay))   // yesterday's look says nothing about today
+        assertFalse(streak(9, me = true, them = false, group = true).waitsForThem(evening))
+    }
+
+    @Test fun `an ended streak stays until it can no longer be restored`() {
+        val till = at("2026-05-16 01:00")
+        val s = streak(62, me = false, them = false, ended = true, till = till)
+        assertTrue(s.canRestore(at("2026-05-15 23:00"))); assertTrue(s.alive(till - 1)); assertFalse(s.alive(till + 1)); assertFalse(s.canRestore(till + 1))
+    }
+
+    @Test fun `streaks survive saving, and a short look keeps the days already known`() {
+        val old = streak(9, me = true, them = true, seen = "2026-05-14 20:00"); val new = streak(null, me = true, them = false).with(old)
+        val s = Streak.listFrom(Streak.listToJson(listOf(new))).single()
+        assertEquals(mapOf(Dates.day(at("2026-05-14 09:00")) to 3, Dates.day(at("2026-05-15 09:00")) to 1), s.week)
+        assertEquals(null, s.n); assertEquals(new.seen, s.seen); assertTrue(s.waitsForThem(at("2026-05-15 21:00")))
+    }
+
+    @Test fun `someone typed in and also found is one friend`() {
+        val all = mutableListOf(Friend(id = "typed", username = "some.one", enabled = true, lastSent = 5), Friend(id = "found", displayName = "Nick", enabled = false, chat = "c1"), Friend(id = "g", displayName = "Fam", group = true))
+        assertTrue(Friend.tie(all, "c1", group = false, user = "Some.One", name = ""))
+        assertEquals(listOf("typed", "g"), all.map { it.id }); assertEquals("c1", all[0].chat); assertEquals("Nick", all[0].displayName); assertTrue(all[0].enabled)
+        assertTrue(Friend.tie(all, "g1", group = true, user = "", name = "fam")); assertEquals("g1", all[1].chat)
+        assertFalse(Friend.tie(all, "c2", group = false, user = "", name = "Stranger")); assertEquals(2, all.size)
+        assertEquals("c1", Friend.listFrom(Friend.listToJson(all))[0].chat)
+    }
+
+    /** The colours move all day long, so no single screenshot can show that text stays readable. 4.5 is the WCAG AA limit. */
+    @Test fun `text is readable at every time of day`() {
+        for (dark in listOf(false, true)) for (i in 0 until 96) Palette.at(i / 4f, dark).run {
+            fun check(what: String, a: Int, b: Int, least: Double = 4.5) = assertTrue("$what at ${i / 4f}, dark $dark: ${Palette.contrast(a, b)}", Palette.contrast(a, b) >= least)
+            for (back in listOf(ground, card)) { check("ink", ink, back); check("muted", muted, back); check("error", error, back); check("icon", main, back, 3.0) }
+            check("button", onMain, main); check("soft", onSoft, soft); check("quiet button", ink, line); check("on a warning", Palette.on(error), error)
+        }
     }
 
     @Test fun `dotnet ticks round trip`() {

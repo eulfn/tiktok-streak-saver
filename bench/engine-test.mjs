@@ -16,13 +16,15 @@ const work = mkdtempSync(join(tmpdir(), 'feener-'));
 
 const newDriver = (job) => `${engine}
 ;(() => { const out = { results: {}, learned: {}, logs: [], gap: 0 }, t0 = performance.now(); let last = t0;
-  const done = () => { out.ms = Math.round(performance.now() - t0); out.opened = mock.opened.length; out.sent = mock.sent; report(out); };
+  const done = () => { out.ms = Math.round(performance.now() - t0); out.opened = mock.opened.length; out.sent = mock.sent; out.pulls = mock.pulls; report(out); };
   feenerRun(${JSON.stringify(job)}, (m) => {
     out.gap = Math.max(out.gap, performance.now() - last); last = performance.now();
     if (m.t === 'result') out.results[m.key] = m.status + (m.error ? ': ' + m.error : '');
     if (m.t === 'learn') out.learned[m.id] = m.user;
     if (m.t === 'renamed') out.renamed = m;
+    if (m.t === 'next') (out.next ||= []).push(m.key + ' then ' + m.after);
     if (m.t === 'log') out.logs.push(m.m);
+    if (m.t === 'streak') (out.streaks ||= {})[m.name] = m;
     if (m.t === 'done') { out.done = m; done(); }
   }).catch((e) => { out.crash = String(e.stack); done(); }); })();`;
 
@@ -61,6 +63,11 @@ const spread = (count, chats) => Array.from({ length: count }, (_, k) => Math.fl
 const job = (targets, extra = {}) => ({ targets, known: {}, paceMs: 3000, dryRun: false, ...extra });
 const learnedFor = (chats) => Object.fromEntries(Array.from({ length: chats }, (_, i) => i).filter((i) => i % 10 !== 9).map((i) => ['0:1:' + i, 'user_' + i]));
 
+const today = () => { const d = new Date(); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); };
+const scan = (chats, known = {}) => run(newDriver, 'chats=30&streaks=' + encodeURIComponent(Object.entries(chats).map(([i, h]) => i + '=' + h).join(';')), job([], { scan: known }));
+// '111 +1': 111 days up to yesterday, and today already counts too
+const brief = (r) => Object.fromEntries(Object.entries(r.streaks || {}).map(([k, s]) => [k, (s.n ?? '?') + (s.day < today() && (s.group ? s.me || s.them : s.me && s.them) && s.n !== null ? ' +1' : '')]));
+
 const tests = {
   async 'sends to each target once and nobody else'() {
     const r = await run(newDriver, 'chats=60', job([dm(2), dm(35), grp(19), dm(58)]));
@@ -69,6 +76,10 @@ const tests = {
   async 'known chats are opened directly'() {
     const r = await run(newDriver, 'chats=60', job([dm(2), dm(35), dm(58)], { known: learnedFor(60) }));
     assert.equal(r.sent.length, 3); assert.equal(r.opened, 3); assert.deepEqual(r.learned, {});
+  },
+  async 'the app is told who is next'() {
+    const r = await run(newDriver, 'chats=60', job([dm(12), dm(2), dm(5)], { known: learnedFor(60) }));
+    assert.deepEqual(r.next, ['user_2 then user_5', 'user_5 then user_12', 'user_12 then ']);
   },
   async 'stale map never causes a wrong recipient'() {
     const r = await run(newDriver, 'chats=30&plain', job([dm(5)], { known: { 'Nick 3': 'user_5', 'Nick 5': 'user_3' } }));
@@ -160,6 +171,56 @@ const tests = {
     const r = await run(newDriver, 'chats=20&silent', job([dm(4)]));
     assert.equal(r.done.error, 'nochats');
   },
+  async 'streaks are counted from the last note'() {
+    const r = await scan({ 0: 'b bx11 b:goal/100 bx3', 1: 'b b b:back/50+end/50 - bx9', 2: 'm b b:few/30+end/42 m bx9', 3: 't bx4 b:goal/10' });
+    assert.deepEqual(brief(r), { 'Nick 0': '111 +1', 'Nick 1': '51 +1', 'Nick 2': '43', 'Nick 3': '14' });
+    assert.deepEqual([r.streaks['Nick 2'].me, r.streaks['Nick 2'].them, r.streaks['Nick 3'].me, r.streaks['Nick 3'].them], [true, false, false, true]);
+  },
+  async 'a day on which only one person wrote does not count'() {
+    const r = await scan({ 0: 'b bx3 m bx2 b:goal/100' });
+    assert.equal(brief(r)['Nick 0'], '105 +1');
+  },
+  async 'a streak without a note is found but has no number'() {
+    const r = await scan({ 0: 'bx17:pet/3 - bx5', 1: 'b b - bx20', 2: '- - m bx20', 3: 'mx30' });
+    assert.deepEqual(brief(r), { 'Nick 0': '?' });
+  },
+  async 'an ended streak is reported with the time left to restore it'() {
+    const r = await scan({ 0: 'm:end/204 m bx30', 1: 't:gone/62 m bx9' }, { '0:1:1': { n: 62, day: today() - 2 } });
+    assert.equal(r.streaks['Nick 0'].ended, true); assert.equal(r.streaks['Nick 0'].n, 204); assert.ok(r.streaks['Nick 0'].till > Date.now());
+    assert.equal(r.streaks['Nick 1'].ended, true); assert.equal(r.streaks['Nick 1'].till, 0);
+  },
+  async 'someone who sent the last five messages alone is still found'() {
+    const r = await scan({ 0: 'B - bx9', 1: 'B bx3 b:goal/10' });
+    assert.deepEqual(brief(r), { 'Nick 1': '13 +1' });
+  },
+  async 'a group streak counts days on which anyone wrote'() {
+    const r = await scan({ 9: 't tx19 -', 19: '- tx4 t:club/200 tx9', 29: 't t - tx5', 0: 'b:goal/3 bx2' });
+    assert.deepEqual(brief(r), { 'Group 9': '19 +1', 'Group 19': '204', 'Nick 0': '3' });
+  },
+  async 'later scans only load what is new'() {
+    const r = await scan({ 0: 'b b bx300 b:goal/3', 9: 't tx300' }, { '0:1:0': { n: 250, day: today() - 2 }, '7:2:9': { n: 88, day: today() - 1 } });
+    assert.deepEqual(brief(r), { 'Nick 0': '251 +1', 'Group 9': '88 +1' }); assert.ok(r.pulls <= 2, r.pulls + ' loads');
+  },
+  async 'a page without chat details still finishes the run'() {
+    const r = await run(newDriver, 'chats=20', job([dm(4)], { scan: {} }));
+    assert.equal(r.results.user_4, 'sent'); assert.equal(r.streaks, undefined); assert.ok(r.done);
+  },
+  async 'a found friend is messaged by chat ID, without knowing the username'() {
+    const r = await run(newDriver, 'chats=60', job([{ key: 'k', chat: '0:1:35', name: '', group: false, message: 'x' }]));
+    assert.deepEqual(r.sent.map((s) => s.to), ['user_35']); assert.equal(r.opened, 1); assert.equal(r.learned['0:1:35'], 'user_35');
+  },
+  async 'someone who is on the list twice gets one message'() {
+    const twice = [{ ...dm(35), key: 'typed' }, { key: 'found', chat: '0:1:35', name: '', group: false, message: 'Streak' }];
+    for (const targets of [twice, [...twice].reverse()]) for (const known of [{}, { '0:1:35': 'user_35' }]) {
+      const r = await run(newDriver, 'chats=60', job(targets, { known }));
+      assert.deepEqual(r.sent.map((s) => s.to), ['user_35']); assert.deepEqual(r.results, { typed: 'sent', found: 'sent' });
+    }
+  },
+  async 'a group is only messaged when nobody wrote today'() {
+    const q = 'chats=30&streaks=' + encodeURIComponent('9=t tx5;19=- tx5');
+    const r = await run(newDriver, q, job([9, 19].map((i) => ({ ...grp(i), chat: '7:2:' + i, ifQuiet: true }))));
+    assert.deepEqual(r.sent.map((s) => s.to), ['Group 19']); assert.equal(r.results['g9'] ?? r.results['Group 9'], 'quiet');
+  },
   async 'dry run sends nothing'() {
     const r = await run(newDriver, 'chats=20', job([dm(4), dm(6)], { dryRun: true }));
     assert.equal(r.sent.length, 0); assert.equal(r.results.user_4, 'dry');
@@ -172,7 +233,7 @@ const tests = {
 };
 
 let failedCount = 0;
-const only = process.argv.includes('--bench') ? [] : Object.entries(tests);
+const only = process.argv.includes('--bench') ? [] : Object.entries(tests).filter(([name]) => name.includes(process.argv[2] || ''));   // node engine-test.mjs streak
 await Promise.all([0, 1, 2].map(async (w) => {
   for (let k = w; k < only.length; k += 3) {
     const [name, fn] = only[k];

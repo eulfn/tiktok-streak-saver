@@ -18,18 +18,44 @@ class Friend(
     var failures: Int = 0,
     var failuresInARow: Int = 0,
     val group: Boolean = false,
+    /** TikTok's permanent ID of the chat, known once Feener has found it itself. */
+    var chat: String = "",
+    /** Why the last message did not go out; only meaningful while [failuresInARow] is above 0. */
+    var lastError: String = "",
 ) {
     /** What the chat is matched by: groups have no username. */
     val target get() = if (group) displayName else username
     val label get() = displayName.ifEmpty { username }
+    val reachable get() = target.isNotBlank() || chat.isNotEmpty()
 
     fun toJson(): JSONObject = JSONObject()
         .put("Id", id).put("Username", username).put("DisplayName", displayName).put("IsEnabled", enabled)
         .put("LastMessageSent", if (lastSent > 0) Dates.format(lastSent) else JSONObject.NULL)
         .put("SuccessCount", successes).put("FailureCount", failures)
         .put("ConsecutiveFailures", failuresInARow).put("IsGroup", group)
+        .apply { if (chat.isNotEmpty()) put("ChatId", chat); if (failuresInARow > 0 && lastError.isNotEmpty()) put("LastError", lastError) }
 
     companion object {
+        /**
+         * Ties a chat to the friend it belongs to, and says whether there is one. If the user had already typed in someone who was
+         * also found, the two become one entry, so that nobody is on the list twice.
+         */
+        fun tie(all: MutableList<Friend>, chat: String, group: Boolean, user: String, name: String): Boolean {
+            val found = all.find { it.chat == chat }
+            val key = if (group) name else user
+            val typed = if (key.isEmpty()) null else all.find { it !== found && it.chat.isEmpty() && it.group == group && it.target.equals(key, true) }
+            val f = typed ?: found ?: return false
+            if (typed != null && found != null) {
+                typed.enabled = typed.enabled || found.enabled; typed.lastSent = maxOf(typed.lastSent, found.lastSent)
+                if (typed.displayName.isEmpty()) typed.displayName = found.displayName
+                all -= found
+            }
+            f.chat = chat
+            if (f.displayName.isEmpty()) f.displayName = name
+            if (f.username.isEmpty()) f.username = user
+            return true
+        }
+
         /** Property names are matched case-insensitively, as the old app did for imported files. */
         fun fromJson(raw: JSONObject): Friend {
             val o = JSONObject()
@@ -44,6 +70,8 @@ class Friend(
                 failures = o.optInt("failurecount"),
                 failuresInARow = o.optInt("consecutivefailures"),
                 group = o.optBoolean("isgroup"),
+                chat = o.text("chatid"),
+                lastError = o.text("lasterror"),
             )
         }
 
@@ -59,27 +87,39 @@ class Friend(
     }
 }
 
-/** One finished run. Successful friends are only counted; 50 runs stay at a few KB. */
-class Run(val time: Long, val durationMs: Long, val sent: Int, val total: Int, val error: String, val failed: List<String>) {
+/** One finished run. Successful friends are only counted, so the whole history stays at a few KB. [why] has a reason for each of [failed]. */
+class Run(val time: Long, val durationMs: Long, val sent: Int, val total: Int, val error: String, val failed: List<String>, val why: List<String> = emptyList()) {
     val ok get() = error.isEmpty() && failed.isEmpty()
 
     fun toJson(): JSONObject = JSONObject().put("t", time).put("d", durationMs).put("s", sent).put("n", total).apply {
         if (error.isNotEmpty()) put("e", error)
-        if (failed.isNotEmpty()) put("f", JSONArray(failed))
+        if (failed.isNotEmpty()) put("f", JSONArray(failed)).put("w", JSONArray(why))
     }
 
     companion object {
-        const val KEEP = 50
+        const val KEEP = 80   // the calendar shows five weeks, and a bad day can have several runs
 
         fun listFrom(json: String): List<Run> {
             val a = JSONArray(json)
             return List(a.length()) {
                 val o = a.getJSONObject(it)
-                Run(o.getLong("t"), o.optLong("d"), o.optInt("s"), o.optInt("n"), o.text("e"), o.optJSONArray("f").strings())
+                Run(o.getLong("t"), o.optLong("d"), o.optInt("s"), o.optInt("n"), o.text("e"), o.optJSONArray("f").strings(), o.optJSONArray("w").strings())
             }
         }
 
         fun listToJson(runs: List<Run>) = JSONArray(runs.take(KEEP).map { it.toJson() }).toString()
+
+        /** The outcome of each day: its last run, and how many friends the day was about. */
+        fun byDay(runs: List<Run>): Map<Int, Pair<Run, Int>> = runs.groupBy { Dates.day(it.time) }.mapValues { (_, day) -> day.maxBy { it.time } to day.maxOf { it.total } }
+
+        /** Good days in a row up to today, for a history from before this was counted. */
+        fun cleanDays(runs: List<Run>, today: Int): Int {
+            val days = byDay(runs)
+            val ok = { d: Int -> days[d]?.first?.ok == true }
+            var d = if (ok(today)) today else today - 1; val last = d
+            while (ok(d)) d--
+            return last - d
+        }
 
         /** Converts the 4.x history. Burst runs are dropped together with the feature. */
         fun listFromLegacy(json: String): List<Run> {
@@ -96,6 +136,10 @@ class Run(val time: Long, val durationMs: Long, val sent: Int, val total: Int, v
 
 object Dates {
     private const val UNIX_EPOCH_TICKS = 621_355_968_000_000_000L
+    const val DAY = 86_400_000L
+
+    /** Whole local days since 1970, the same numbering engine.js uses. */
+    fun day(ms: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()) = Math.floorDiv(ms + zone.getOffset(ms), DAY).toInt()
 
     fun format(ms: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date(ms))
 

@@ -42,6 +42,7 @@ android {
     }
 
     buildFeatures { buildConfig = true }
+    lint { fatal += "NewApi" }   // so a release build fails on anything Android 7 does not have
     dependenciesInfo { includeInApk = false }
     packaging { resources.excludes += setOf("META-INF/**", "kotlin/**", "**/*.kotlin_builtins", "DebugProbesKt.bin") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

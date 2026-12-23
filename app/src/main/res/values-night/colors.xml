@@ -1,11 +1,4 @@
 <resources>
-    <color name="background">#121214</color>
-    <color name="card">#1E1F23</color>
-    <color name="field">#2A2C31</color>
-    <color name="text">#FFFFFF</color>
-    <color name="muted">#9A9EA6</color>
-    <color name="primary">#FE2C55</color>
-    <color name="on_primary">#FFFFFF</color>
-    <color name="danger">#FF6B7F</color>
-    <color name="good">#3BC48E</color>
+    <color name="background">#0F161D</color>
+    <color name="accent">#82BBFF</color>
 </resources>

@@ -18,24 +18,32 @@ import com.fen.loid.Receivers.AlarmReceiver
 object Alarms {
     private const val NETWORK_JOB = 1
 
-    private fun intent(c: Context) = PendingIntent.getBroadcast(
-        c, 1001, Intent(c, AlarmReceiver::class.java).setAction("com.fen.loid.ACTION_STREAK_ALARM"),
+    const val CHECK = "com.fen.loid.ACTION_EVENING_CHECK"
+
+    private fun intent(c: Context, check: Boolean) = PendingIntent.getBroadcast(
+        c, if (check) 1002 else 1001, Intent(c, AlarmReceiver::class.java).setAction(if (check) CHECK else "com.fen.loid.ACTION_STREAK_ALARM"),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
     fun canBeExact(c: Context) = Build.VERSION.SDK_INT < 31 || c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
-    fun setAt(c: Context, time: Long) {
+    fun setAt(c: Context, time: Long, check: Boolean = false) {
         val alarms = c.getSystemService(AlarmManager::class.java)
-        if (canBeExact(c)) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c))
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c))
+        if (canBeExact(c)) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, check))
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, check))
     }
 
-    fun setNext(c: Context) = setAt(c, Store(c).nextRun())
+    fun setNext(c: Context) { setAt(c, Store(c).nextRun()); setCheck(c) }
+
+    fun setCheck(c: Context) {
+        val store = Store(c); val now = System.currentTimeMillis()
+        if (store.checksEvenings) setAt(c, Schedule.nextFixed(now, store.eveningHour, store.eveningMinute, java.util.TimeZone.getDefault()), check = true)
+        else c.getSystemService(AlarmManager::class.java).cancel(intent(c, true))
+    }
 
     fun cancel(c: Context) {
         Store(c).retryAt = 0
-        c.getSystemService(AlarmManager::class.java).cancel(intent(c))
+        c.getSystemService(AlarmManager::class.java).run { cancel(intent(c, false)); cancel(intent(c, true)) }
         c.getSystemService(JobScheduler::class.java).cancel(NETWORK_JOB)
     }
 

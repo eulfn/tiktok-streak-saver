@@ -1,6 +1,7 @@
 // Drives tiktok.com/messages. Injected once per run; one shared pass over the chat list serves every target.
-// job:  { targets: [{ key, name, group, message }], known: { chatId: username }, paceMs, dryRun }
-// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'sending' | 'result' | 'done', ... }
+// job:  { targets: [{ key, chat, name, group, message, ifQuiet }], known: { chatId: username }, paceMs, dryRun, scan }
+//       ifQuiet: only send when nobody has written in that group today. scan: { chatId: { n, day } }, the last known streaks
+// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
@@ -107,7 +108,7 @@ window.feenerRun = async function (job, post) {
     if (isOpen(id) !== null) {
       if (!(await until(() => isOpen(id) && shows(), 5000))) return null;
       header = $(HEADER);
-      if (!title && !(await until(() => userIn(header) === known[id], 3000))) return null;
+      if (!title && known[id] && !(await until(() => userIn(header) === known[id], 3000))) return null;
       if (!group) await until(() => userIn(header), 3000);
     } else if (!title) {
       return null;
@@ -181,6 +182,125 @@ window.feenerRun = async function (job, post) {
     return state === 'sending' ? ['unconfirmed', 'TikTok did not confirm the message'] : ['sent', ''];
   };
 
+  // ── Streaks ──
+  // The website never shows streaks, but TikTok's own chat objects behind the list hold every message, including the
+  // notes the phone app writes when a streak reaches a goal, ends or is restored. Between two notes the count goes up
+  // by one for each day on which both people wrote; in a group, on which anyone wrote. Checked on 2026-12-23 against
+  // 171 real notes: 151 exact, the rest 1 to 3 too low.
+  const DAY = 864e5;
+  const dayOf = (t) => { const d = new Date(t); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY); };
+  const service = (name) => { for (const r of rows()) { const c = chatOf(r), i = c && c.instance; if (i && i.resolve) return i.resolve(name); } return null; };
+  const allChats = () => { const m = service('conversationManager'); return m && m.conversations ? m.conversations.toArray() : []; };
+  const messages = (c) => { const l = service('messageManager').getList(c.id); return [...(l && l.toArray ? l.toArray() : l || [])].sort((a, b) => b.createdAt - a.createdAt); };
+  const groupChat = (c) => c.type === 2;
+  const isNote = (m) => m.type === 1;
+  const mineIn = (c) => { const me = String(c.ctx && c.ctx.option && c.ctx.option.userId); return (m) => String(m.sender) === me; };
+
+  // The newest note that settles the count: { day, kind: 'goal' | 'back' | 'end', n, till }. Newest first in, null if none.
+  const verdict = (list) => {
+    const read = (m) => {
+      const kind = /milestone_(upgrade|unlock)|group_upgrade|interaction_unlock|egg_hatched/.test(m.scene) ? 'goal' : /recover/.test(m.scene) ? 'back' : /streak.*_end/.test(m.scene) ? 'end' : '';
+      if (!kind || !/streak/.test(m.scene)) return null;
+      const text = ((typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')) + JSON.stringify(m.ext || {})).replace(/\\+"/g, '"');
+      const value = (k) => Number((text.match(new RegExp('streak_badge_' + k + '"?\\s*:\\s*"?(\\d+)')) || [])[1]) || 0;
+      return { day: dayOf(m.createdAt), kind, n: value(kind === 'goal' ? 'streak_level' : 'streak_num'), till: value('restorable_before') * 1000 };
+    };
+    const notes = list.filter(isNote).map(read).filter(Boolean), v = notes[0];
+    // "Restored, but only a few restores left" has no number; the end note just before it does.
+    if (v && !v.n && v.kind === 'back') v.n = (notes.slice(1).find((o) => o.kind === 'end') || {}).n || 0;
+    return v && v.n ? v : null;
+  };
+
+  const older = async (c) => {
+    post({ t: 'alive' });
+    const before = messages(c).length;
+    await service('coreInstance').getMessagesByConversation({ conversation: c });   // what the page does when you scroll up
+    await sleep(250);
+    return messages(c).length > before;
+  };
+
+  // Reads one chat back to the last known count or note, whichever is newer. deadline: when to give up.
+  const review = async (c, base, today, deadline) => {
+    const group = groupChat(c), wrote = new Map(), isMine = mineIn(c);
+    let list, note, gap, oldest, whole;
+    const both = (d) => (wrote.get(d) || 0) >= (group ? 1 : 3);
+    const seen = (d) => whole || d > oldest;     // the oldest day may be only half loaded
+    for (let pulls = 0; ; pulls++) {
+      list = messages(c); wrote.clear();
+      for (const m of list) if (!isNote(m)) { const d = dayOf(m.createdAt); wrote.set(d, (wrote.get(d) || 0) | (isMine(m) ? 1 : 2)); }
+      oldest = list.length ? dayOf(list.at(-1).createdAt) : today;
+      whole = c.hasMoreMessages === false;
+      note = verdict(list);
+      if (base && note && note.day <= base.day) note = null;
+      gap = today - 1;
+      while (seen(gap) && both(gap)) gap--;
+      if (note || whole || base && oldest <= base.day) break;
+      if (!base && seen(gap)) break;             // a missed day and no note since: no streak goes back further
+      if (pulls >= (group ? 60 : 30) || Date.now() > deadline || !(await older(c)) && c.hasMoreMessages !== false) break;
+    }
+    const week = {};
+    for (let d = today - 6; d <= today; d++) if (seen(d) || d === today) week[d] = wrote.get(d) || 0;
+    let idle = 0;
+    while (idle < 9 && !both(today - idle)) idle++;
+    const out = { id: c.id, group, me: !!((wrote.get(today) || 0) & 1), them: !!((wrote.get(today) || 0) & 2), idle, week, n: null, day: today - 1, more: false, ended: false, till: 0 };
+    const from = note || base;
+    if (note && note.kind === 'end' || !note && base && base.ended) return { ...out, ended: true, n: from.n, till: from.till || 0, day: from.day };
+    if (from) {
+      let n = from.n;
+      if (n !== null) for (let d = from.day + 1; d < today; d++) if (both(d)) n++;
+      return { ...out, n, day: Math.max(from.day, today - 1), more: !note && !!base.more };
+    }
+    const run = today - 1 - gap;
+    // A private streak always leaves a note at 3 days, so without one the number stays unknown. Groups may have none.
+    // shortcut: a group that wrote more than 60 loads can hold is shown as "run+", until TikTok's next note.
+    return { ...out, n: group ? run : null, run: run + (both(today) ? 1 : 0), more: group && !seen(gap) };
+  };
+
+  const scan = async () => {
+    const began = Date.now(), deadline = began + (job.scanMs || 240000);
+    if (!allChats().length) return log('This page does not show the chat details needed for streaks');
+    const core = service('coreInstance');
+    while (core && core.isInitLoadDone === false && Date.now() - began < 60000) { post({ t: 'alive' }); await sleep(1000); }
+    const today = dayOf(Date.now()), fresh = (m) => Date.now() - m.createdAt < 2 * DAY;
+    const picked = [];
+    for (const c of allChats()) {
+      if (c.isStrangerConversation) continue;
+      const base = job.scan[c.id], isMine = mineIn(c);
+      let recent = messages(c).filter((m) => !isNote(m) && fresh(m));
+      // Five messages in a row from one person hide whether the other one wrote.
+      if (!base && !groupChat(c) && recent.length > 4 && new Set(recent.map(isMine)).size < 2 && await older(c)) recent = messages(c).filter((m) => !isNote(m) && fresh(m));
+      const news = messages(c).some((m) => isNote(m) && fresh(m) && /streak/.test(m.scene));   // it may have ended just now
+      if (base || news || (groupChat(c) ? recent.length : new Set(recent.map(isMine)).size > 1)) picked.push(c);
+    }
+    // Only rows on screen have a nickname, but chats with a streak are recent and so at the top of the list.
+    const names = new Map();
+    const collect = () => { rows().forEach((r) => { if (titleOf(r)) names.set(idOf(r), titleOf(r)); }); return picked.every((c) => groupChat(c) || names.has(c.id)); };
+    await toTop();
+    for (let i = 1; i < 16 && !(await until(collect, 2500)); i++) i % 5 ? await next(collect) : await toTop();
+    let count = 0;
+    for (const c of picked.sort((a, b) => groupChat(a) - groupChat(b))) {
+      try {
+        const r = await review(c, job.scan[c.id], today, deadline);
+        if (!job.scan[c.id] && !r.ended && r.n === null && r.run < 3 || r.group && !job.scan[c.id] && r.run < 3 && r.n < 3) continue;
+        count++;
+        post({ t: 'streak', name: (groupChat(c) ? c.coreInfo && c.coreInfo.name : names.get(c.id)) || '', user: known[c.id] || '', ...r });
+      } catch (e) { log('Could not read one chat: ' + e.message); }
+    }
+    log('Read ' + count + ' streaks in ' + Math.round((Date.now() - began) / 1000) + ' s');
+    post({ t: 'scanned', count });
+  };
+
+  // A group streak only needs somebody to write, so a group that is already active today is left alone.
+  const skipActiveGroups = async () => {
+    for (const t of [...pending.values()].filter((t) => t.ifQuiet)) {
+      const find = () => allChats().find((c) => groupChat(c) && (t.chat ? c.id === t.chat : norm(c.coreInfo && c.coreInfo.name) === norm(t.name)));
+      const c = await until(find, 20000);
+      if (!c || !messages(c).some((m) => !isNote(m) && dayOf(m.createdAt) === dayOf(Date.now()))) continue;
+      pending.delete(t.key);
+      post({ t: 'result', key: t.key, status: 'quiet', error: '' });
+    }
+  };
+
   // ── Run ──
   if (/\/login/.test(location.pathname)) return post({ t: 'done', error: 'login' });
   const captcha = () => $('#captcha-verify-container, [class*="captcha-verify"], [class*="captcha_verify"]');
@@ -193,6 +313,7 @@ window.feenerRun = async function (job, post) {
   const done = new Set();   // opened this run
   let lastSend = 0, opened = 0;
   const target = (test) => [...pending.values()].find(test);
+  const byChat = (id) => target((t) => t.chat && t.chat === id);
 
   const handle = async (row, pick) => {
     const id = idOf(row), title = titleOf(row), permanent = !!row.dataset.convId;
@@ -204,12 +325,12 @@ window.feenerRun = async function (job, post) {
     if (!chat) {
       log('Chat did not open in time');
       // Not the same as "not found", which turns a friend off after three runs.
-      const t = pick || target((t) => t.group ? isGroup(row) !== false && norm(t.name) === norm(title) : permanent && known[id] === norm(t.name));
+      const t = pick || byChat(id) || target((t) => t.group ? isGroup(row) !== false && norm(t.name) === norm(title) : permanent && known[id] === norm(t.name));
       if (t) { pending.delete(t.key); post({ t: 'result', key: t.key, status: 'error', error: 'Chat did not open' }); }
       return;
     }
     // A known chat ID is proof of who this is, even if the friend has changed their username since.
-    let t = pick || (chat.group ? target((t) => t.group && norm(t.name) === norm(title))
+    let t = pick || byChat(id) || (chat.group ? target((t) => t.group && norm(t.name) === norm(title))
       : target((t) => !t.group && permanent && known[id] === norm(t.name)) || target((t) => !t.group && norm(t.name) === chat.user));
     if (pick && !chat.group) t = null;
     if (!chat.group && known[id] !== chat.user && (chat.user || permanent && !(id in known))) {
@@ -218,18 +339,24 @@ window.feenerRun = async function (job, post) {
       post({ t: 'learn', id, user: chat.user });
     }
     if (!t) return;
+    const after = rows().map(knownFriend).find((o) => o && o !== t);   // a guess, only for the app's screen
+    post({ t: 'next', key: t.key, after: after ? after.key : '' });
     await sleep(Math.max(0, lastSend + job.paceMs - Date.now()));
     const stillOpen = () => { const h = $(HEADER); return (title ? isOpen(id) !== false : isOpen(id)) && !!h && (chat.group || userIn(h) === chat.user) && norm(h.textContent).includes(norm(title)); };
     const [status, error] = stillOpen() ? await deliver(t, stillOpen) : ['error', 'Chat changed before sending'];
     lastSend = Date.now();
-    pending.delete(t.key);
-    post({ t: 'result', key: t.key, status, error });
+    // The same person may be on the list twice, once found and once typed in. One message is enough.
+    const same = (o) => o.chat === id || !o.group && !!chat.user && norm(o.name) === chat.user;
+    for (const o of [t, ...[...pending.values()].filter((o) => o !== t && same(o))]) {
+      pending.delete(o.key);
+      post({ t: 'result', key: o.key, status, error });
+    }
   };
 
   // Names can take most of a minute to load. A friend's chat that is already known by its ID can be opened without:
-  // openRow then insists on the exact chat ID and username.
+  // openRow then insists on the exact chat ID, and on the username if it is known.
   const early = new Set();   // tried that way without success
-  const knownFriend = (row) => { const id = row.dataset.convId; return isGroup(row) === false && known[id] && !early.has(id) && target((t) => !t.group && norm(t.name) === known[id]); };
+  const knownFriend = (row) => { const id = row.dataset.convId; return isGroup(row) === false && !early.has(id) && (byChat(id) || known[id] && target((t) => !t.group && norm(t.name) === known[id])); };
 
   // Goes through the list from the top, opening only rows that want(id, title, group, position) accepts.
   // Repeats while the list is still loading and needed() says it could still hold someone.
@@ -257,9 +384,11 @@ window.feenerRun = async function (job, post) {
   };
   const dmPending = () => target((t) => !t.group);
 
+  await skipActiveGroups();
+
   // 1: chats already known to belong to a target. 2: chats never identified.
   const identified = new Set(Object.values(known));
-  const all = await walk(() => target((t) => t.group || identified.has(norm(t.name))), (id, title, group) => group !== false && target((t) => t.group && norm(t.name) === norm(title)) ||
+  const all = await walk(() => target((t) => t.group || t.chat || identified.has(norm(t.name))), (id, title, group) => byChat(id) || group !== false && target((t) => t.group && norm(t.name) === norm(title)) ||
     group !== true && target((t) => !t.group && norm(t.name) === known[id]));
   if (dmPending()) await walk(dmPending, (id, title, group) => group !== true && !(id in known));
   // 3: a target may be a known chat under a new username. shortcut: checks only the 40 most recent chats, because
@@ -282,5 +411,6 @@ window.feenerRun = async function (job, post) {
 
   for (const t of pending.values()) post({ t: 'result', key: t.key, status: 'notfound', error: 'User not found in chat list' });
   log('Opened ' + opened + ' chats');
+  if (job.scan) await scan().catch((e) => log('Could not read the streaks: ' + e.message));   // never spoils a finished run
   post({ t: 'done', opened });
 };

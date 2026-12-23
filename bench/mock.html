@@ -8,6 +8,8 @@
   Names, conversation IDs and React state follow the live page as seen on 2026-12-22. ?plain leaves out the
   IDs and React state, to test the fallbacks. ?grow=ms loads the list in steps, some chats above ones already
   shown, and ?names=ms makes each chat appear before its name does; the live page did this on 2026-12-23.
+  ?streaks gives some chats a message history, as TikTok's own objects hold it (see "Streaks" below).
+  ?keep remembers sent messages over a reload, so that a later look at the streaks sees them.
   ?received ends messages in "received", the state after "succeeded", as 3 of 14 real ones did.
 -->
 <style>
@@ -48,12 +50,48 @@
     render(); name(some);
     if (late.length) setTimeout(arrive, num('grow'));
   };
+  // Streaks. history(i, text): one word per day, newest first. b both wrote (B: they wrote six times after me), m only me, t only they, - nobody, xN repeats.
+  // A note goes after a colon: b:goal/100. Like the live page: 5 messages at first, 20 more per request.
+  var ME = '111', now = Date.now(), noon = function (day) { var d = new Date(now); d.setHours(12, 0, 0, 0); return Math.min(now - 5000, +d - day * 864e5); };
+  var api = {
+    conversationManager: { conversations: { toArray: function () { return chats.map(function (c) { return c.conv.instance; }).filter(Boolean); } } },
+    messageManager: { getList: function (id) { var c = chats.find(function (c) { return c.conv.id === id; }); return { toArray: function () { return c.all.slice(0, c.loaded).reverse(); } }; } },
+    coreInstance: { isInitLoadDone: true, getMessagesByConversation: function (o) {
+      var c = chats.find(function (c) { return c.conv.instance === o.conversation; });
+      window.mock.pulls++;
+      return new Promise(function (r) { setTimeout(function () { c.loaded += 20; o.conversation.hasMoreMessages = c.loaded < c.all.length; r({}); }, 50); });
+    } }
+  };
+  var history = function (i, text) {
+    var c = chats[i], all = c.all = [], day = 0;
+    text.split(' ').forEach(function (word) {
+      var m = word.match(/^([bBmt-])(?:x(\d+))?(?::(.+))?$/);
+      for (var k = 0; k < (+m[2] || 1); k++, day++) {
+        var at = noon(day), add = function (who, extra) { all.push(Object.assign({ createdAt: new Date(at -= 1000), sender: who, type: 7, content: { text: 'hi' }, ext: {} }, extra)); };
+        if (m[3]) m[3].split('+').forEach(function (n) {
+          var p = n.split('/'), scene = { goal: 'streak_milestone_upgrade', back: 'streak_new_recover_with_pet', few: 'streak_new_recover_few_restore_left', end: 'streak_end_with_restore', gone: 'streak_end_no_restore', club: 'streak_group_upgrade', pet: 'streak_pet_waiting_remind' }[p[0]];
+          var badge = p[0] === 'goal' || p[0] === 'club' || p[0] === 'few' ? { streak_badge_streak_level: p[1] } : { streak_badge_streak_num: p[1] };
+          if (p[0] === 'end') badge.streak_badge_restorable_before = String(Math.floor(now / 1000) + 3600);
+          add('222', { type: 1, scene: scene, content: JSON.stringify({ template: [{ extra: JSON.stringify(badge) }] }) });
+        });
+        if (m[1] === 'B') { for (var s = 0; s < 6; s++) add('222'); add(ME); }
+        if (m[1] === 'b' || m[1] === 't') { add('222'); if (c.group) add('333'); }
+        if (m[1] === 'b' || m[1] === 'm') add(ME);
+      }
+    });
+    c.loaded = 5;
+    c.conv.instance = { id: c.conv.id, type: c.group ? 2 : 1, coreInfo: { name: c.group ? c.title : '' }, hasMoreMessages: all.length > 5, ctx: { option: { userId: ME } }, resolve: function (n) { return api[n]; } };
+  };
+  var written = function (c) { if (c.all) { c.all.unshift({ createdAt: new Date(), sender: ME, type: 7, content: { text: 'hi' }, ext: {} }); c.loaded++; } };
+  var before = q.has('keep') ? JSON.parse(localStorage.getItem('sent') || '[]') : [];
+  if (q.has('streaks')) q.get('streaks').split(';').forEach(function (s) { var i = s.indexOf('='); history(+s.slice(0, i), s.slice(i + 1)); });
+  before.forEach(function (i) { written(chats[i]); });
   var plain = q.has('plain');
   var react = function (el, state) { if (!plain) el.__reactFiber$mock = { memoizedState: { memoizedState: { current: state }, next: null }, return: null }; };
   var failFor = q.get('fail');           // this user's messages end in a failed state
   var silent = q.has('silent');          // the page never renders any chat
 
-  var mock = window.mock = { chats: chats, sent: [], opened: [], current: null };
+  var mock = window.mock = { chats: chats, sent: [], opened: [], pulls: 0, current: null };
 
   function render() {
     if (silent) return;
@@ -117,6 +155,8 @@
       if (mock.current === chat) bubble(m);
       if (m.failed) return;
       mock.sent.push({ id: chat.id, to: chat.user || chat.title, text: text });
+      written(chat);
+      if (q.has('keep')) localStorage.setItem('sent', JSON.stringify(mock.sent.map(function (s) { return s.id; }).concat(before)));
       chat.preview = text;
       chat.rank = -mock.sent.length;
       chats.splice(chats.indexOf(chat), 1);

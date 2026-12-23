@@ -22,6 +22,37 @@ class Store(context: Context) {
     fun changeFriends(block: (MutableList<Friend>) -> Unit) = synchronized(lock) { saveFriends(friends().also(block)) }
     fun changeFriend(id: String, block: Friend.() -> Unit) = changeFriends { all -> all.find { it.id == id }?.block() }
 
+    // ── Streaks ──
+    fun streaks(): List<Streak> = runCatching { Streak.listFrom(prefs.getString(STREAKS, null) ?: "[]") }.getOrElse { emptyList() }
+
+    /** Adds or replaces one streak and ties it to a friend. A new one becomes a friend that is switched off until the user says otherwise. */
+    fun saveStreak(new: Streak, now: Long = System.currentTimeMillis()): Streak = synchronized(lock) {
+        val all = streaks()
+        val s = new.with(all.find { it.chat == new.chat })
+        edit { putString(STREAKS, Streak.listToJson(all.filter { it.chat != s.chat && (it.alive(now) || now - it.seen < 3 * Dates.DAY) } + s)) }
+        changeFriends { l ->
+            if (!Friend.tie(l, s.chat, s.group, s.user, s.name) && s.name.isNotBlank() && s.alive(now) && s.chat !in hidden) {
+                l += Friend(username = s.user, displayName = s.name, enabled = false, group = s.group, chat = s.chat)
+                fresh += s.chat
+            }
+        }
+        s
+    }
+    /** Found chats the user has not looked at yet. */
+    var fresh: Set<String> get() = prefs.getStringSet("new_chats", null).orEmpty(); set(v) = edit { putStringSet("new_chats", v) }
+    /** Chats the user removed. Looking for streaks by hand brings them back. */
+    var hidden: Set<String> get() = prefs.getStringSet("hidden_chats", null).orEmpty(); set(v) = edit { putStringSet("hidden_chats", v) }
+    var streaksSeen: Long get() = prefs.getLong("streaks_seen", 0); set(v) = edit { putLong("streaks_seen", v) }
+
+    /** In the evening Feener looks who has not written back, and writes in switched-on groups that were silent all day. */
+    var evening get() = flag("evening_check", true); set(v) = edit { putBoolean("evening_check", v) }
+    val eveningHour get() = prefs.getInt("evening_hour", 20)
+    val eveningMinute get() = prefs.getInt("evening_minute", 0)
+    fun setEvening(hour: Int, minute: Int) = edit { putInt("evening_hour", hour); putInt("evening_minute", minute) }
+    val checksEvenings get() = scheduled && evening
+    /** The day of the last evening check that worked. Only after it does "has not written back" mean anything. */
+    var checkedDay get() = prefs.getInt("checked_day", 0); set(v) = edit { putInt("checked_day", v) }
+
     /** Conversation ID -> username, learned while opening chats, so later runs go straight to the right one. */
     fun knownChats(): JSONObject = runCatching { JSONObject(prefs.getString(CHATS, null) ?: "{}") }.getOrElse { JSONObject() }
     fun saveKnownChats(map: JSONObject) = edit { putString(CHATS, map.toString()) }
@@ -33,8 +64,22 @@ class Store(context: Context) {
         Run.listFromLegacy(old).also { runs -> edit { putString(RUNS, Run.listToJson(runs)); remove(LEGACY_RUNS) } }
     }.getOrElse { emptyList() }
 
-    fun addRun(run: Run) { val all = listOf(run) + runs(); edit { putString(RUNS, Run.listToJson(all)) } }
-    fun clearRuns() = edit { remove(RUNS); remove(LEGACY_RUNS) }
+    fun addRun(run: Run) {
+        val before = runs(); val today = Dates.day(run.time)
+        val fresh = !prefs.contains("clean_day")
+        val last = if (fresh) today - 1 else prefs.getInt("clean_day", 0)
+        val count = Schedule.cleanDays(if (fresh) Run.cleanDays(before, today - 1) else prefs.getInt("clean_days", 0), last, today, run.ok)
+        edit {
+            putString(RUNS, Run.listToJson(listOf(run) + before)); putInt("clean_days", count)
+            putInt("clean_day", if (run.ok) today else if (last == today) today - 1 else last)
+        }
+    }
+    fun clearRuns() = edit { remove(RUNS); remove(LEGACY_RUNS); remove("clean_days"); remove("clean_day") }
+    fun cleanDays(now: Long = System.currentTimeMillis()) = when {
+        !prefs.contains("clean_day") -> Run.cleanDays(runs(), Dates.day(now))
+        prefs.getInt("clean_day", 0) >= Dates.day(now) - 1 -> prefs.getInt("clean_days", 0)
+        else -> 0
+    }
 
     // ── Settings ──
     var message: String
@@ -61,10 +106,14 @@ class Store(context: Context) {
         get() = prefs.getLong("retry_at", 0)
         set(v) = edit { putLong("retry_at", v) }
     fun nextRun(now: Long = System.currentTimeMillis()): Long {
-        val start = Schedule.cycleStart(lastRun, friends().filter { it.enabled }.map { it.lastSent }, intervalHours)
-        return Schedule.next(now, start, intervalHours, fixedTime, hour, minute, retryAt = retryAt)
+        val start = Schedule.cycleStart(lastRun, friends().filter { it.enabled && !(it.group && checksEvenings) }.map { it.lastSent }, intervalHours)
+        val next = Schedule.next(now, start, intervalHours, fixedTime, hour, minute, retryAt = retryAt)
+        // After "Send now" nobody may be left for the fixed time of the same day.
+        return if (fixedTime && daily().isNotEmpty() && due(next).isEmpty()) Schedule.nextFixed(next, hour, minute, java.util.TimeZone.getDefault()) else next
     }
-    fun due(now: Long = System.currentTimeMillis()) = friends().filter { it.enabled && it.target.isNotBlank() &&
+    /** Who gets a message in the daily run. Groups wait for the evening, because they often do not need one. */
+    fun daily() = friends().filter { it.enabled && it.reachable && !(it.group && checksEvenings) }
+    fun due(now: Long = System.currentTimeMillis()) = daily().filter {
         (BuildConfig.DRY_RUN || Schedule.due(now, it.lastSent, intervalHours, fixedTime, hour, minute)) }
 
     // ── Per-day counters ──
@@ -98,6 +147,7 @@ class Store(context: Context) {
         private val lock = Any()
         const val FRIENDS = "friends_list"
         const val RUNS = "runs_v2"
+        private const val STREAKS = "streaks"
         private const val LEGACY_RUNS = "run_history"
         private const val CHATS = "known_chats"
         const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
