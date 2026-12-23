@@ -10,9 +10,6 @@ It is a fork of [TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) 
 
 You need Android 7.0 or newer and a TikTok account.
 
-> [!NOTE]
-> Version 5, described here, is not released yet. The latest release is still 4.1.0, the old app, and it has [known issues](https://github.com/eulfn/tiktok-streak-saver/issues/1).
-
 1. Download the APK from the [latest release](https://github.com/eulfn/tiktok-streak-saver/releases/latest).
 2. Allow installs from unknown sources, then open the APK.
 
