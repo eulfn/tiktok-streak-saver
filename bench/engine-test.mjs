@@ -76,6 +76,7 @@ const tests = {
   async 'known chats are opened directly'() {
     const r = await run(newDriver, 'chats=60', job([dm(2), dm(35), dm(58)], { known: learnedFor(60) }));
     assert.equal(r.sent.length, 3); assert.equal(r.opened, 3); assert.deepEqual(r.learned, {});
+    assert.ok(r.ms > 7000, r.ms + ' ms');   // 3 s apart, to protect the account
   },
   async 'the app is told who is next'() {
     const r = await run(newDriver, 'chats=60', job([dm(12), dm(2), dm(5)], { known: learnedFor(60) }));
@@ -119,8 +120,28 @@ const tests = {
     assert.deepEqual(r.learned, {});
   },
   async 'two friends with the same nickname both get their message'() {
-    const r = await run(newDriver, 'chats=20&dup=3,7', job([dm(3), dm(7)]));
-    assert.deepEqual(r.sent.map((s) => s.to).sort(), ['user_3', 'user_7']);
+    for (const known of [{}, learnedFor(20)]) {   // known chats are opened right after each other, while the page still shows the first
+      const r = await run(newDriver, 'chats=20&dup=3,7', job([dm(3), dm(7)], { known }));
+      assert.deepEqual(r.sent.map((s) => s.to).sort(), ['user_3', 'user_7']);
+    }
+  },
+  async 'a username is not mixed up with a group or a nickname of the same name'() {
+    const person = (key, name) => ({ key, name, group: false, message: 'x' });
+    const r = await run(newDriver, 'chats=20', job([person('a', 'Group 9'), person('b', 'Nick 5'), grp(9)]));
+    assert.deepEqual(r.sent.map((s) => s.to + ': ' + s.text), ['Group 9: Streak']);
+    assert.match(r.results.a, /^notfound/); assert.match(r.results.b, /^notfound/);
+  },
+  async 'nothing is sent when another chat opens during typing'() {
+    const r = await run(newDriver, 'chats=20&jump', job([dm(4)]));
+    assert.match(r.results.user_4, /Chat changed/); assert.equal(r.sent.length, 0);
+  },
+  async 'only the exact message is sent'() {
+    const [draft, cut] = await Promise.all(['draft', 'cut=3'].map((q) => run(newDriver, 'chats=10&' + q, job([dm(4)]))));
+    assert.equal(draft.sent[0].text, 'Streak'); assert.match(cut.results.user_4, /Could not type/); assert.equal(cut.sent.length, 0);
+  },
+  async 'the same text from the friend does not count as mine'() {
+    const r = await run(newDriver, 'chats=20&send=60000&echo', job([dm(4)]));
+    assert.match(r.results.user_4, /^unconfirmed/);
   },
   async 'a friend who changed their username is still found'() {
     const r = await run(newDriver, 'chats=20', job([{ ...dm(5), key: 'k', name: 'old_name' }], { known: { ...learnedFor(20), '0:1:5': 'old_name' } }));
@@ -185,9 +206,10 @@ const tests = {
     assert.deepEqual(brief(r), { 'Nick 0': '?' });
   },
   async 'an ended streak is reported with the time left to restore it'() {
-    const r = await scan({ 0: 'm:end/204 m bx30', 1: 't:gone/62 m bx9' }, { '0:1:1': { n: 62, day: today() - 2 } });
+    const r = await scan({ 0: 'm:end/204 m bx30', 1: 't:gone/62 m bx9', 2: 'b b m:gone/40 bx9' }, { '0:1:1': { n: 62, day: today() - 2 }, '0:1:2': { n: 40, day: today() - 1, ended: true } });
     assert.equal(r.streaks['Nick 0'].ended, true); assert.equal(r.streaks['Nick 0'].n, 204); assert.ok(r.streaks['Nick 0'].till > Date.now());
     assert.equal(r.streaks['Nick 1'].ended, true); assert.equal(r.streaks['Nick 1'].till, 0);
+    assert.equal(r.streaks['Nick 2'].ended, true);   // already known, and nothing new since
   },
   async 'someone who sent the last five messages alone is still found'() {
     const r = await scan({ 0: 'B - bx9', 1: 'B bx3 b:goal/10' });

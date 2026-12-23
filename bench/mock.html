@@ -11,6 +11,8 @@
   ?streaks gives some chats a message history, as TikTok's own objects hold it (see "Streaks" below).
   ?keep remembers sent messages over a reload, so that a later look at the streaks sees them.
   ?received ends messages in "received", the state after "succeeded", as 3 of 14 real ones did.
+  Trouble while sending: ?draft leaves old text in the box, ?cut=n keeps only n letters of what is typed, ?jump opens
+  another chat during typing, and ?echo has the friend send the same text at the same moment.
 -->
 <style>
   #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
@@ -131,7 +133,16 @@
     react(header, chat.conv);
     react(panel.querySelector('[contenteditable]'), chat.conv);
     chat.msgs.forEach(bubble);
-    panel.querySelector('svg').addEventListener('click', function () { send(chat); });
+    var box = panel.querySelector('[contenteditable]');
+    if (q.has('draft')) box.textContent = 'unfinished';
+    box.addEventListener('input', function () {
+      if (q.has('cut')) box.textContent = box.textContent.slice(0, num('cut'));
+      if (q.has('jump') && chat !== chats[0]) { mock.current = chats[0]; renderPanel(chats[0]); }
+    });
+    panel.querySelector('svg').addEventListener('click', function () {
+      if (q.has('echo')) bubble({ text: box.textContent, clientId: Math.random(), isFromMe: false, isReceived: true, flightStatus: 1 });
+      send(chat);
+    });
   }
 
   function bubble(m) {

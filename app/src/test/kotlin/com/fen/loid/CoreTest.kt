@@ -34,6 +34,7 @@ class CoreTest {
     @Test fun `hourly retries do not message the same friend twice`() {
         val sent = at("2026-05-15 09:00")
         for (h in 1..3) assertFalse(Schedule.due(sent + h * hour, sent, 23))
+        assertFalse(Schedule.due(sent + 11 * hour, sent, 23)); assertTrue(Schedule.due(sent + 12 * hour, sent, 23))   // due again after half a cycle
     }
 
     @Test fun `overdue and never-run schedules`() {
@@ -60,6 +61,7 @@ class CoreTest {
         assertEquals(failed + hour, Schedule.next(failed + 60_000, failed, 23, false, 0, 0, retryAt = failed + hour))
         assertEquals(failed + 5 * hour + 60_000, Schedule.next(failed + 5 * hour, failed, 23, false, 0, 0, retryAt = failed + hour)) // off when it was due
         assertEquals(failed + 23 * hour, Schedule.next(failed, failed, 23, false, 0, 0, retryAt = failed + 500 * hour)) // clock set back
+        assertEquals(failed + 23 * hour, Schedule.next(failed, failed, 23, false, 0, 0, retryAt = failed + 3 * hour)) // set back by only a few hours
     }
 
     @Test fun `retries for one friend do not push the others past 24 hours`() {
@@ -171,6 +173,7 @@ class CoreTest {
         val evening = at("2026-05-15 20:05"); val nextDay = at("2026-05-16 08:00")
         assertTrue(streak(9, me = true, them = false).waitsForThem(evening)); assertFalse(streak(9, me = true, them = true).waitsForThem(evening))
         assertTrue(streak(9, me = false, them = true).waitsForMe(evening))
+        assertFalse(streak(9, me = false, them = false).waitsForThem(evening))   // they cannot answer what was never sent
         assertFalse(streak(9, me = true, them = false).waitsForThem(nextDay)); assertFalse(streak(9, me = false, them = false).waitsForMe(nextDay))   // yesterday's look says nothing about today
         assertFalse(streak(9, me = true, them = false, group = true).waitsForThem(evening))
     }
@@ -181,11 +184,20 @@ class CoreTest {
         assertTrue(s.canRestore(at("2026-05-15 23:00"))); assertTrue(s.alive(till - 1)); assertFalse(s.alive(till + 1)); assertFalse(s.canRestore(till + 1))
     }
 
+    @Test fun `a silent streak is gone after three days`() {
+        val evening = at("2026-05-15 20:05"); val nextDay = at("2026-05-16 08:00")
+        fun silent(days: Int) = streak(9, me = false, them = false, idle = days)
+        assertTrue(silent(3).alive(evening)); assertFalse(silent(3).alive(nextDay))
+        assertTrue(silent(2).alive(nextDay)); assertTrue(silent(2).alive(nextDay + 9 * Dates.DAY))   // nobody looked since, so those days say nothing
+    }
+
     @Test fun `streaks survive saving, and a short look keeps the days already known`() {
         val old = streak(9, me = true, them = true, seen = "2026-05-14 20:00"); val new = streak(null, me = true, them = false).with(old)
         val s = Streak.listFrom(Streak.listToJson(listOf(new))).single()
         assertEquals(mapOf(Dates.day(at("2026-05-14 09:00")) to 3, Dates.day(at("2026-05-15 09:00")) to 1), s.week)
         assertEquals(null, s.n); assertEquals(new.seen, s.seen); assertTrue(s.waitsForThem(at("2026-05-15 21:00")))
+        fun days(old: String) = streak(9, me = true, them = true).with(streak(9, me = true, them = true, seen = old)).week.size
+        assertEquals(2, days("2026-05-09 20:00")); assertEquals(1, days("2026-05-08 20:00"))   // the app shows seven days
     }
 
     @Test fun `someone typed in and also found is one friend`() {
@@ -195,6 +207,8 @@ class CoreTest {
         assertTrue(Friend.tie(all, "g1", group = true, user = "", name = "fam")); assertEquals("g1", all[1].chat)
         assertFalse(Friend.tie(all, "c2", group = false, user = "", name = "Stranger")); assertEquals(2, all.size)
         assertEquals("c1", Friend.listFrom(Friend.listToJson(all))[0].chat)
+        val person = mutableListOf(Friend(username = "fam"))
+        assertFalse(Friend.tie(person, "g2", group = true, user = "", name = "Fam")); assertEquals("", person[0].chat)   // a group may be called like a person
     }
 
     /** The colours move all day long, so no single screenshot can show that text stays readable. 4.5 is the WCAG AA limit. */

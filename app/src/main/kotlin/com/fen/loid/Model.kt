@@ -6,6 +6,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Stored in the same JSON shape as the 4.x (.NET) app, so an update needs no migration. */
 class Friend(
@@ -143,11 +144,12 @@ object Dates {
 
     fun format(ms: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date(ms))
 
+    private val read = ConcurrentHashMap<String, Long>()   // the friends are read again and again, always with the same few dates
+
     /** Accepts .NET dates such as 2026-05-15T04:01:22.1234567+07:00. Returns 0 when unreadable. */
-    fun parse(s: String): Long {
-        if (s.length < 19) return 0
+    fun parse(s: String): Long = if (s.length < 19) 0 else read.getOrPut(s) {
         val zone = Regex("(Z|[+-]\\d\\d:\\d\\d)$").find(s)?.value.orEmpty()
-        return runCatching {
+        runCatching {
             SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss" + if (zone.isEmpty()) "" else "XXX", Locale.ROOT).parse(s.take(19) + zone)!!.time
         }.getOrDefault(0)
     }
