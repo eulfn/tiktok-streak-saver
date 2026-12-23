@@ -250,7 +250,7 @@ window.feenerRun = async function (job, post) {
   // Reads one chat back to the last known count or note, whichever is newer. deadline: when to give up.
   const review = async (c, base, today, deadline) => {
     const group = groupChat(c), wrote = new Map(), isMine = mineIn(c);
-    let list, note, gap, oldest, whole;
+    let list, note, gap, idle, oldest, whole;
     const both = (d) => (wrote.get(d) || 0) >= (group ? 1 : 3);
     const seen = (d) => whole || d > oldest;     // the oldest day may be only half loaded
     for (let pulls = 0; ; pulls++) {
@@ -258,18 +258,21 @@ window.feenerRun = async function (job, post) {
       for (const m of list) if (!isNote(m)) { const d = dayOf(m.createdAt); wrote.set(d, (wrote.get(d) || 0) | (isMine(m) ? 1 : 2)); }
       oldest = list.length ? dayOf(list.at(-1).createdAt) : today;
       whole = c.hasMoreMessages === false;
-      note = verdict(list);
-      if (base && note && note.day <= base.day) note = null;
+      const last = verdict(list);
+      note = base && last && last.day <= base.day ? null : last;
       gap = today - 1;
       while (seen(gap) && both(gap)) gap--;
-      if (note || whole || base && oldest <= base.day) break;
+      // Days since the streak was last kept going; a goal or a restore counts too. The app takes more than 3 as over, so
+      // even when the number is known, the messages must reach back to the last good day.
+      const kept = (d) => both(d) || last && last.day === d;
+      idle = 0;
+      while (idle < 4 && seen(today - idle) && !kept(today - idle)) idle++;
+      if ((idle > 3 || kept(today - idle)) && (note || whole || base && oldest <= base.day)) break;
       if (!base && seen(gap)) break;             // a missed day and no note since: no streak goes back further
       if (pulls >= (group ? 60 : 30) || Date.now() > deadline || !(await older(c)) && c.hasMoreMessages !== false) break;
     }
     const week = {};
     for (let d = today - 6; d <= today; d++) if (seen(d) || d === today) week[d] = wrote.get(d) || 0;
-    let idle = 0;
-    while (idle < 9 && !both(today - idle)) idle++;
     const out = { id: c.id, group, me: !!((wrote.get(today) || 0) & 1), them: !!((wrote.get(today) || 0) & 2), idle, week, n: null, day: today - 1, more: false, ended: false, till: 0 };
     const from = note || base;
     if (note && note.kind === 'end' || !note && base && base.ended) return { ...out, ended: true, n: from.n, till: from.till || 0, day: from.day };

@@ -245,6 +245,11 @@ const tests = {
     const r = await scan({ 0: 'b b bx300 b:goal/3', 9: 't tx300' }, { '0:1:0': { n: 250, day: today() - 2 }, '7:2:9': { n: 88, day: today() - 1 } });
     assert.deepEqual(brief(r), { 'Nick 0': '251 +1', 'Group 9': '88 +1' }); assert.ok(r.pulls <= 2, r.pulls + ' loads');
   },
+  async 'a later look does not take a streak for over because someone missed yesterday'() {
+    const known = (n) => ({ n, day: today() - 1 });
+    const r = await scan({ 0: 'm m Bx9', 1: 'm m:back/200 - - - Bx9', 2: 'm - - - - Bx9', 3: 'mx3 Bx9', 4: 'Mx7 Bx9', 9: '- - tx9' }, { '0:1:0': known(100), '0:1:1': known(200), '0:1:2': known(50), '0:1:3': known(60), '0:1:4': known(80), '7:2:9': known(70) });
+    assert.deepEqual(['Nick 0', 'Nick 1', 'Nick 2', 'Nick 3', 'Nick 4', 'Group 9'].map((k) => r.streaks[k].idle), [2, 1, 4, 3, 4, 2]);   // the app takes more than 3 as over
+  },
   async 'a page without chat details still finishes the run'() {
     const r = await run(newDriver, 'chats=20', job([dm(4)], { scan: {} }));
     assert.equal(r.results.user_4, 'sent'); assert.equal(r.streaks, undefined); assert.ok(r.done);
