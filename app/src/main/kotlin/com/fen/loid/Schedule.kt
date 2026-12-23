@@ -13,8 +13,7 @@ object Schedule {
         // A pending retry outlives a reboot. One far in the future means the clock was set back.
         if (retryAt > 0 && retryAt < now + 2 * HOUR) return maxOf(retryAt, soon)
         if (fixed) {
-            val next = nextFixed(now, hour, minute, zone)
-            return if (lastRun in 1..now && tooFar(now, lastRun, next, zone)) soon else next   // the phone was off at the set time
+            return if (lastRun in 1..now && missed(now, lastRun, hour, minute, zone)) soon else nextFixed(now, hour, minute, zone)   // the phone was off at the set time
         }
         if (lastRun <= 0 || lastRun > now) return now + intervalHours * HOUR
         return maxOf(lastRun + intervalHours * HOUR, soon)
@@ -29,10 +28,14 @@ object Schedule {
     }
 
     /**
-     * Whether waiting for the next fixed time would leave out a day. TikTok counts calendar days, so one message on each is enough.
-     * 4 h keeps the hourly retries from sending twice, and the extra hour is for a run that starts just before midnight.
+     * Whether nothing was sent since the latest fixed time, and waiting for the next one would leave out a day. TikTok counts calendar
+     * days, so one message on each is enough. Its days may start up to an hour before or after the phone's, so all three must be fine.
      */
-    private fun tooFar(now: Long, last: Long, nextFixed: Long, zone: TimeZone) = now - last >= 4 * HOUR && Dates.day(nextFixed + HOUR, zone) - Dates.day(last, zone) > 1
+    private fun missed(now: Long, last: Long, hour: Int, minute: Int, zone: TimeZone): Boolean {
+        val next = nextFixed(now, hour, minute, zone)
+        val latest = Calendar.getInstance(zone).run { timeInMillis = next; add(Calendar.DAY_OF_MONTH, -1); timeInMillis }
+        return last < latest && (-1..1).any { Dates.day(next + it * HOUR, zone) - Dates.day(last + it * HOUR, zone) > 1 }
+    }
 
     /**
      * Counts days in a row on which everyone got their message. [count] and [day] are the last stored values; returns the new count.
@@ -50,9 +53,11 @@ object Schedule {
         minOf(lastRun, lastSent.filter { it > lastRun - intervalHours * HOUR / 2 }.minOrNull() ?: lastRun)
 
     /**
-     * Whether a friend still needs a message. Uses elapsed time, not the calendar date: with a 23 h cycle a run at
+     * Whether a friend still needs a message. A cycle uses elapsed time, not the calendar date: with 23 h a run at
      * 00:20 is followed by one at 23:20 the same day, and skipping that one would leave a 46 h gap.
+     * [early] is for sending ahead of time: everyone without a message today. Not for retries, which may run past midnight.
      */
-    fun due(now: Long, lastSent: Long, intervalHours: Int, fixed: Boolean = false, hour: Int = 0, minute: Int = 0, zone: TimeZone = TimeZone.getDefault()) =
-        lastSent <= 0 || lastSent > now || now - lastSent >= intervalHours * HOUR / 2 || fixed && tooFar(now, lastSent, nextFixed(now, hour, minute, zone), zone)
+    fun due(now: Long, lastSent: Long, intervalHours: Int, fixed: Boolean = false, hour: Int = 0, minute: Int = 0, zone: TimeZone = TimeZone.getDefault(), early: Boolean = false) =
+        lastSent <= 0 || lastSent > now || early && now - lastSent >= 4 * HOUR && Dates.day(now, zone) > Dates.day(lastSent, zone) ||
+            if (fixed) missed(now, lastSent, hour, minute, zone) else now - lastSent >= intervalHours * HOUR / 2
 }

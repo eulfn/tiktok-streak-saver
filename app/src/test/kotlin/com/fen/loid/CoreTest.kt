@@ -89,6 +89,30 @@ class CoreTest {
         assertTrue(Schedule.due(at("2026-05-15 23:50"), noon + hour, 23, true, 23, 50))   // tomorrow's run may reach this friend only after midnight
     }
 
+    @Test fun `today's message can be sent from the morning on`() {
+        val sent = at("2026-05-14 19:01"); val morning = at("2026-05-15 06:20")
+        assertTrue(Schedule.due(morning, sent, 23, true, 19, 0, early = true)); assertFalse(Schedule.due(morning, sent, 23, true, 19, 0))
+        assertFalse(Schedule.due(at("2026-05-15 19:00"), at("2026-05-15 07:00"), 23, true, 19, 0))   // and then the evening is done
+        assertFalse(Schedule.due(at("2026-05-15 00:10"), at("2026-05-14 23:01"), 23, true, 23, 0, early = true))   // just sent
+    }
+
+    @Test fun `no day is left out, whatever is sent by hand`() {
+        val random = java.util.Random(7); val start = at("2026-05-14 00:00"); val minute = 60_000L; val full = 24 * 60
+        for (t in 0 until full step 25) {
+            val normal = t in 60 until full - 60
+            val sends = mutableListOf(start + t * minute)
+            for (d in 1..60) {
+                val hand = if (normal && t % 2 == 0) 60 + random.nextInt(full - 120) else random.nextInt(full)
+                for ((m, early) in listOf(hand to true, t to false).sortedBy { it.first }) {
+                    val now = start + d * 24 * hour + m * minute
+                    if (Schedule.due(now, sends.last(), 23, true, t / 60, t % 60, early = early)) sends += now
+                }
+            }
+            for (edge in -1..1) { val days = sends.map { Dates.day(it + edge * 59 * minute) }.distinct(); assertEquals("daily at minute $t", days.last() - days.first() + 1, days.size) }
+            if (normal && t % 2 == 0) assertEquals("daily at minute $t", 61, sends.size)   // away from midnight never two on one day
+        }
+    }
+
     @Test fun `reads friends saved by 4x`() {
         val f = Friend.listFrom("""[ { "Id": "a1", "Username": "some.one", "DisplayName": "Some One", "IsEnabled": true, "LastMessageSent": "2026-05-15T04:01:22.1234567+07:00",
             "SuccessCount": 12, "FailureCount": 1, "ConsecutiveFailures": 0, "IsGroup": false }, { "Id": "g", "Username": "", "DisplayName": "Fam", "IsEnabled": false, "LastMessageSent": null, "IsGroup": true } ]""")

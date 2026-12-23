@@ -216,7 +216,7 @@ class MainActivity : Activity() {
 
     private fun state(): State {
         val on = store.friends().filter { it.enabled && it.reachable }
-        val due = store.due(); val last = lastToday()
+        val due = store.due(early = true); val last = lastToday()
         return when {
             StreakService.running -> State.RUN
             starting() -> State.START
@@ -235,10 +235,12 @@ class MainActivity : Activity() {
         // Fewer weeks on a short screen, so that everything fits without scrolling.
         val room = resources.displayMetrics.heightPixels - insetTop - insetBottom
         val note = notice()
-        val weeks = ((room / resources.displayMetrics.density - 498 - (if (note == null) 0 else 68) - (if (state == State.OFF && store.due().isNotEmpty()) 66 else 0)) / 44).toInt().coerceIn(1, 5)
+        val free = room / resources.displayMetrics.density - 498 - (if (note == null) 0 else 68) - (if (state == State.OFF && store.due(early = true).isNotEmpty()) 66 else 0)
+        val tight = free < 44
+        val weeks = (free / 44).toInt().coerceIn(1, 5)
         val content = column {
             gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), insetTop + dp(172), dp(16), 0)
-            addFull(title("").apply { gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM; minHeight = dp(64) }.also { headline = it })
+            addFull(title("").apply { gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM; minHeight = dp(if (tight) 40 else 64) }.also { headline = it })
             if (state == State.WAIT) addView(row(8) {
                 fun pill(id: Int, label: String, what: String, onClick: () -> Unit) = addView(row(8) {
                     minimumHeight = dp(48); setPadding(dp(16), 0, dp(16), 0); background = touchable(look.card, 16); contentDescription = "$what: $label"
@@ -248,7 +250,7 @@ class MainActivity : Activity() {
                 pill(R.drawable.i_chat_circle, if (store.randomize) "Surprise" else "“${store.message}”", "Message", ::messageSheet)
                 pill(R.drawable.i_clock, clock(store.nextRun()), "Time", ::timeSheet)
             }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(8) })
-            else addFull(muted("", 16).apply { gravity = Gravity.CENTER_HORIZONTAL; minHeight = dp(56); setPadding(dp(12), dp(6), dp(12), 0); breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED }.also { detail = it })
+            else addFull(muted("", 16).apply { gravity = Gravity.CENTER_HORIZONTAL; minHeight = dp(if (tight) 28 else 56); setPadding(dp(12), dp(6), dp(12), 0); breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED }.also { detail = it })
             addView(Space(context), LinearLayout.LayoutParams(1, 0, 1f))
             note?.let { (words, action) -> addFull(row(12) {
                 minimumHeight = dp(56); setPadding(dp(16), dp(8), dp(16), dp(8)); background = touchable(look.card, 18)
@@ -269,7 +271,7 @@ class MainActivity : Activity() {
 
     /** Fills in the headline, the line below it and the button. */
     private fun say(scene: Scene) {
-        val due = store.due(); val next = store.nextRun(); val last = lastToday()
+        val due = store.due(early = true); val next = store.nextRun(); val last = lastToday()
         fun words(title: String, sub: String = "") { headline?.text = title; detail?.text = sub }
         scene.show(state.mood, state.weather)
         when (state) {
@@ -292,7 +294,7 @@ class MainActivity : Activity() {
                     val why = last!!.error.takeIf { it.isNotEmpty() }?.let { StreakService.plain(it) + ". " }.orEmpty()
                     words((if (missing.size < 3) names(missing.map { it.label }) else friends(missing.size)) + (if (missing.size == 1) " is" else " are") + " still missing",
                         why + if (store.retryAt > System.currentTimeMillis()) "I will try again at ${clock(store.retryAt)}." else if (store.scheduled) "My next try is ${day(next)} at ${clock(next)}." else "")
-                    foot.addFull(go(if (missing.size == 1) "Try again" else "Try ${missing.size} again") { StreakService.start(this) })
+                    foot.addFull(go(if (missing.size == 1) "Try again" else "Try ${missing.size} again") { StreakService.start(this, early = true) })
                 }
             }
             State.DONE -> {
@@ -302,12 +304,12 @@ class MainActivity : Activity() {
             State.OFF -> {
                 words("I’m taking a break", "Daily sending is off, so nobody gets a message.")
                 foot.addFull(go("Turn it back on") { schedule(true) })
-                if (due.isNotEmpty()) foot.addFull(go("Send once now", Kind.QUIET) { StreakService.start(this) }, 10)
+                if (due.isNotEmpty()) foot.addFull(go("Send once now", Kind.QUIET) { StreakService.start(this, early = true) }, 10)
             }
             State.BLOCKED -> { words("Your phone may stop me", "Battery saving can delay your messages."); foot.addFull(go("Let me run", onClick = ::allowRunning)) }
             State.WAIT -> if (due.isEmpty()) {   // only groups are switched on, and those wait for the evening
                 words("Groups are checked tonight"); foot.addFull(go("Check now") { StreakService.start(this, StreakService.CHECK) })
-            } else { words("${friends(due.size)} ${if (due.size == 1) "gets" else "get"} this ${day(next)}"); foot.addFull(go("Send now") { StreakService.start(this) }) }
+            } else { words("${friends(due.size)} ${if (due.size == 1) "gets" else "get"} this ${day(next)}"); foot.addFull(go("Send now") { StreakService.start(this, early = true) }) }
             State.START -> {}
         }
     }
@@ -392,7 +394,7 @@ class MainActivity : Activity() {
         val all = store.friends(); val runs = store.runs().filter { Dates.day(it.time) == d }
         val run = runs.maxByOrNull { it.time }; val total = runs.maxOfOrNull { it.total } ?: 0
         heading(dayName(d), when {
-            run == null -> if (today && store.scheduled) "${friends(store.due().size)}, planned for ${clock(store.nextRun())}" else "Nothing was sent. Maybe your phone was off."
+            run == null -> if (today && store.scheduled) "${friends(store.due(early = true).size)}, planned for ${clock(store.nextRun())}" else "Nothing was sent. Maybe your phone was off."
             run.ok && total == 0 -> "Everyone already had their message"
             run.ok -> (if (total == 1) "1 friend got it" else "All $total got it") + " at ${clock(run.time)}, in ${took(run.durationMs)}"
             else -> "${(total - run.failed.size).coerceAtLeast(0)} of ${friends(total)} got it"

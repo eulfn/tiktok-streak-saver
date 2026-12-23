@@ -20,17 +20,17 @@ object Alarms {
 
     const val CHECK = "com.fen.loid.ACTION_EVENING_CHECK"
 
-    private fun intent(c: Context, check: Boolean) = PendingIntent.getBroadcast(
-        c, if (check) 1002 else 1001, Intent(c, AlarmReceiver::class.java).setAction(if (check) CHECK else "com.fen.loid.ACTION_STREAK_ALARM"),
+    private fun intent(c: Context, check: Boolean, early: Boolean = false) = PendingIntent.getBroadcast(
+        c, if (check) 1002 else 1001, Intent(c, AlarmReceiver::class.java).setAction(if (check) CHECK else "com.fen.loid.ACTION_STREAK_ALARM").putExtra(StreakService.EARLY, early),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
     fun canBeExact(c: Context) = Build.VERSION.SDK_INT < 31 || c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
-    fun setAt(c: Context, time: Long, check: Boolean = false) {
+    fun setAt(c: Context, time: Long, check: Boolean = false, early: Boolean = false) {
         val alarms = c.getSystemService(AlarmManager::class.java)
-        if (canBeExact(c)) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, check))
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, check))
+        if (canBeExact(c)) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, check, early))
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, check, early))
     }
 
     fun setNext(c: Context) { setAt(c, Store(c).nextRun()); setCheck(c) }
@@ -81,7 +81,7 @@ class RearmReceiver : BroadcastReceiver() {
 class BatteryLowReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val store = Store(c)
-        if (store.sendOnBatteryLow && store.scheduled && !StreakService.running && store.due().isNotEmpty() && store.claimBatteryRun())
-            Alarms.setAt(c, System.currentTimeMillis() + 1000)
+        if (store.sendOnBatteryLow && store.scheduled && !StreakService.running && store.due(early = true).isNotEmpty() && store.claimBatteryRun())
+            Alarms.setAt(c, System.currentTimeMillis() + 1000, early = true)
     }
 }

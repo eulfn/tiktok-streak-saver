@@ -3,7 +3,7 @@
 set -euo pipefail
 tools=$(ls -d "$ANDROID_HOME"/build-tools/3* | sort -V | tail -1)
 certificate=678a661e1526e642e3ace6d0550fc2b6b8b2f5ff624cc18eafa1375a3a637b82   # certificate of every 4.x release
-budget=$((1024 * 1024))
+budget=$((256 * 1024))
 mkdir -p out
 for type in release bench; do
   apk=$(ls app/build/outputs/apk/$type/*.apk)

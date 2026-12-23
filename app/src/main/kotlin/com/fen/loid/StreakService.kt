@@ -76,7 +76,7 @@ class StreakService : Service() {
         sending = null
         mode = wanted
         job = mode
-        begin(intent?.getStringArrayExtra(ONLY)?.toSet())
+        begin(intent?.getStringArrayExtra(ONLY)?.toSet(), intent?.getBooleanExtra(EARLY, false) == true)
         return comeback()
     }
 
@@ -86,11 +86,11 @@ class StreakService : Service() {
      */
     private fun comeback() = if (mode == SEND && !picked) START_STICKY else START_NOT_STICKY
 
-    private fun begin(only: Set<String>?) {
+    private fun begin(only: Set<String>?, early: Boolean) {
         picked = only != null
         if (picked) job = ONE
         val all = when (mode) { SEND -> store.daily(); CHECK -> store.friends().filter { it.group && it.enabled && it.reachable }; else -> emptyList() }
-        val due = if (only != null) store.friends().filter { it.id in only && it.reachable } else if (mode == SEND) store.due() else all
+        val due = if (only != null) store.friends().filter { it.id in only && it.reachable } else if (mode == SEND) store.due(early = early) else all
         skipped = if (only != null || mode != SEND) 0 else all.size - due.size
         val ordered = when (store.priority) {
             "friends" -> due.sortedBy { it.group }
@@ -180,6 +180,7 @@ class StreakService : Service() {
         found++
         changed()
         val friend = store.friends().find { it.chat == s.chat } ?: return
+        log("${friend.label}: ${s.words}" + if (s.ended) " ended" else "")
         // Announced once, however often it is read before the time to restore it runs out.
         if (s.canRestore(now) && !(old != null && old.ended && old.till == s.till))
             alert(s.chat.hashCode(), "Your ${s.words} with ${friend.label} ended", "You can restore it in TikTok until ${clock(s.till)}.")
@@ -346,6 +347,7 @@ class StreakService : Service() {
         /** Hand-picked friends, outside the daily run. */
         const val ONE = "one"
         private const val STOP = "STOP_SERVICE"
+        const val EARLY = "early"
         private const val ONLY = "only"
         private const val MODE = "mode"
         private const val SCAN_MS = 240_000L
@@ -386,9 +388,9 @@ class StreakService : Service() {
             else -> "TikTok did not answer in time"
         }
 
-        /** [only] holds friend IDs and sends to them right away, even if they already got their message today. */
-        fun start(c: Context, mode: String = SEND, only: List<String>? = null) {
-            val i = Intent(c, StreakService::class.java).putExtra(MODE, mode).apply { only?.let { putExtra(ONLY, it.toTypedArray()) } }
+        /** [only] holds friend IDs and sends to them right away, even if they already got their message today. [early] does not wait for the daily run. */
+        fun start(c: Context, mode: String = SEND, only: List<String>? = null, early: Boolean = false) {
+            val i = Intent(c, StreakService::class.java).putExtra(MODE, mode).putExtra(EARLY, early).apply { only?.let { putExtra(ONLY, it.toTypedArray()) } }
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
         }
 

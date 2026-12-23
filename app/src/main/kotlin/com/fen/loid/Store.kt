@@ -113,8 +113,9 @@ class Store(context: Context) {
     }
     /** Who gets a message in the daily run. Groups wait for the evening, because they often do not need one. */
     fun daily() = friends().filter { it.enabled && it.reachable && !(it.group && checksEvenings) }
-    fun due(now: Long = System.currentTimeMillis()) = daily().filter {
-        (BuildConfig.DRY_RUN || Schedule.due(now, it.lastSent, intervalHours, fixedTime, hour, minute)) }
+    /** [early]: whom "Send now" would write to, ahead of the daily run. */
+    fun due(now: Long = System.currentTimeMillis(), early: Boolean = false) = daily().filter {
+        BuildConfig.DRY_RUN || Schedule.due(now, it.lastSent, intervalHours, fixedTime, hour, minute, early = early) }
 
     // ── Per-day counters ──
     private fun today() = Calendar.getInstance().run { "${get(Calendar.YEAR)}-${get(Calendar.DAY_OF_YEAR)}" }

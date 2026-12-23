@@ -36,7 +36,7 @@ alarm -> foreground service -> tiktok.com/messages in a hidden WebView -> engine
 - `engine.js` is loaded once per run and goes through the chat list for all friends together.
 - Chats are recognised by TikTok's conversation ID, not by nickname. The first run opens chats to learn which ID belongs to which username. Later runs go straight to the right ones, even while TikTok is still loading the list.
 - The open chat is checked again right before sending, and a message counts as sent only when TikTok says so. If the outcome is unknown, Feener reports it and does not send again.
-- A friend is due 12 hours after their last message, and always when waiting for the next run would leave out a day, because TikTok counts days. Sending by hand at noon does not send again the same evening.
+- TikTok counts days, so with a daily time every friend gets one message per calendar day. If you already sent by hand, that day's run leaves them out, unless waiting for the next one could leave out a day. With the 23-hour cycle a friend is due again after half a cycle.
 - TikTok's website does not show streaks. Feener counts them itself, from the notes TikTok puts in a chat when a streak reaches a goal, ends or is restored, plus the days since then on which you both wrote. Checked against 171 of those notes, 151 counts were exact and the others 1 to 3 days too low. A streak that has no note yet is listed without a number.
 - Reading a chat this way does not mark it as read. The first look at a chat may load older messages; later ones only load what is new.
 
