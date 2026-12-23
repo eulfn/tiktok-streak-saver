@@ -211,7 +211,7 @@ const tests = {
   async 'streaks are counted from the last note'() {
     const r = await scan({ 0: 'b bx11 b:goal/100 bx3', 1: 'b b b:back/50+end/50 - bx9', 2: 'm b b:few/30+end/42 m bx9', 3: 't bx4 b:goal/10' });
     assert.deepEqual(brief(r), { 'Nick 0': '111 +1', 'Nick 1': '51 +1', 'Nick 2': '43', 'Nick 3': '14' });
-    assert.equal(r.streaks['Nick 0'].user, mode ? '' : 'user_0');   // so the app sees that this is someone already on the list
+    assert.deepEqual([r.streaks['Nick 0'].user, r.streaks['Nick 3'].user], mode ? ['', ''] : ['user_0', 'user_3']);   // so the app sees that these are already on the list
     assert.deepEqual([r.streaks['Nick 2'].me, r.streaks['Nick 2'].them, r.streaks['Nick 3'].me, r.streaks['Nick 3'].them], [true, false, false, true]);
   },
   async 'a streak comes with the username, even when TikTok loads that later than the name'() {
