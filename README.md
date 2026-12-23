@@ -38,12 +38,14 @@ TikTok can change its page at any time. When that breaks something, Feener stops
 
 ## Compared with 4.1.0
 
-The first row is from a real phone with 14 friends and about 350 chats. The rest is from an Android 14 emulator with 20 friends and 50 past runs.
+The daily run was measured on a real phone (realme RMX3999, Android 16) with 14 friends and about 350 chats, started in the background without sending: one run of 4.1.0, and the median of three of 5.0.0. The rest is from an Android 14 emulator with 20 friends and 50 past runs.
 
 | | 4.1.0 | 5.0.0 |
 |---|---|---|
-| Daily run | 370 s, app open | about 100 s, in the background |
-| APK | 29.1 MB | 67 KB |
+| Daily run | 309 s | 54 s |
+| CPU time for that run | 246 s | 75 s |
+| Data for that run, up and down | 13.7 MB | 3.5 MB |
+| APK | 29.1 MB | 68 KB |
 | Installed app | 59.5 MB | 0.2 MB |
 | App start | 3.6 s | 1.4 s |
 | Memory, home screen | 161 MB | 23 MB |
