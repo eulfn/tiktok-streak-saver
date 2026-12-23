@@ -159,6 +159,15 @@ class CoreTest {
         assertEquals(2, Run.cleanDays(runs, today)); assertEquals(2, Run.cleanDays(runs, today + 1)); assertEquals(0, Run.cleanDays(runs, today + 2))
     }
 
+    @Test fun `somebody who got it after all no longer counts as missing`() {
+        val run = Run(at("2026-05-15 09:00"), 1, 12, 14, "Stopped by user", listOf("a", "b"), listOf("Maybe sent, please check", "The chat did not open"))
+        val one = run.settle(over = false) { it == "b" }
+        assertEquals(listOf("b"), one.failed); assertEquals(listOf("The chat did not open"), one.why); assertEquals(13, one.sent); assertFalse(one.ok)
+        assertFalse(run.settle(over = false) { false }.ok)   // it was stopped, so others are still waiting
+        assertFalse(run.settle(over = true) { it == "a" }.ok)
+        assertTrue(run.settle(over = true) { false }.ok)
+    }
+
     private fun streak(n: Int?, me: Boolean, them: Boolean, day: Int = -1, idle: Int = 1, ended: Boolean = false, till: Long = 0, group: Boolean = false, seen: String = "2026-05-15 20:00") =
         Streak("c", group, "Nick", "user", n, Dates.day(at(seen)) + day, false, ended, till, me, them, idle, mapOf(Dates.day(at(seen)) to (if (me) 1 else 0) + (if (them) 2 else 0)), at(seen))
 
@@ -173,6 +182,8 @@ class CoreTest {
         val evening = at("2026-05-15 20:05"); val nextDay = at("2026-05-16 08:00")
         assertTrue(streak(9, me = true, them = false).waitsForThem(evening)); assertFalse(streak(9, me = true, them = true).waitsForThem(evening))
         assertTrue(streak(9, me = false, them = true).waitsForMe(evening))
+        assertTrue(streak(9, me = true, them = false).hasMine(evening)); assertFalse(streak(9, me = false, them = true).hasMine(evening))
+        assertFalse(streak(9, me = true, them = false).hasMine(nextDay))     // yesterday's message says nothing about today's
         assertFalse(streak(9, me = false, them = false).waitsForThem(evening))   // they cannot answer what was never sent
         assertFalse(streak(9, me = true, them = false).waitsForThem(nextDay)); assertFalse(streak(9, me = false, them = false).waitsForMe(nextDay))   // yesterday's look says nothing about today
         assertFalse(streak(9, me = true, them = false, group = true).waitsForThem(evening))

@@ -92,6 +92,12 @@ class Friend(
 class Run(val time: Long, val durationMs: Long, val sent: Int, val total: Int, val error: String, val failed: List<String>, val why: List<String> = emptyList()) {
     val ok get() = error.isEmpty() && failed.isEmpty()
 
+    /** The same run with only those left who are [still] missing. [over]: nobody is waiting for a message any more. */
+    fun settle(over: Boolean, still: (String) -> Boolean): Run {
+        val left = failed.indices.filter { still(failed[it]) }
+        return Run(time, durationMs, sent + failed.size - left.size, total, if (over && left.isEmpty()) "" else error, left.map { failed[it] }, left.mapNotNull { why.getOrNull(it) })
+    }
+
     fun toJson(): JSONObject = JSONObject().put("t", time).put("d", durationMs).put("s", sent).put("n", total).apply {
         if (error.isNotEmpty()) put("e", error)
         if (failed.isNotEmpty()) put("f", JSONArray(failed)).put("w", JSONArray(why))

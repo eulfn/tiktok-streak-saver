@@ -64,8 +64,8 @@ class Store(context: Context) {
         Run.listFromLegacy(old).also { runs -> edit { putString(RUNS, Run.listToJson(runs)); remove(LEGACY_RUNS) } }
     }.getOrElse { emptyList() }
 
-    fun addRun(run: Run) {
-        val before = runs(); val today = Dates.day(run.time)
+    fun addRun(run: Run, before: List<Run> = runs()) {
+        val today = Dates.day(run.time)
         val fresh = !prefs.contains("clean_day")
         val last = if (fresh) today - 1 else prefs.getInt("clean_day", 0)
         val count = Schedule.cleanDays(if (fresh) Run.cleanDays(before, today - 1) else prefs.getInt("clean_days", 0), last, today, run.ok)
@@ -73,6 +73,15 @@ class Store(context: Context) {
             putString(RUNS, Run.listToJson(listOf(run) + before)); putInt("clean_days", count)
             putInt("clean_day", if (run.ok) today else if (last == today) today - 1 else last)
         }
+    }
+    /** Whoever was missing in today's last run may have their message by now: sent by hand, or seen in the chat later. */
+    fun settle() {
+        val all = runs(); val today = Dates.day(System.currentTimeMillis())
+        val last = all.firstOrNull()?.takeIf { !it.ok && Dates.day(it.time) == today } ?: return
+        val friends = friends()
+        addRun(last.settle(over = due(early = true).isEmpty()) { name ->
+            friends.any { (it.label == name || it.target == name) && (it.failuresInARow > 0 || Dates.day(it.lastSent) != today) }
+        }, all.drop(1))
     }
     fun clearRuns() = edit { remove(RUNS); remove(LEGACY_RUNS); remove("clean_days"); remove("clean_day") }
     fun cleanDays(now: Long = System.currentTimeMillis()) = when {

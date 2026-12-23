@@ -210,13 +210,15 @@ window.feenerRun = async function (job, post) {
     post({ t: 'sending', key: target.key });   // lets the app know not to retry if the page dies now
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));   // an SVG has no click()
     // Past this point the message may be out, so nothing below may lead to a resend.
-    const bubble = await until(added, 8000);
+    // About 10 s after it opened, the page loses its live connection and needs 5 s to get it back. A message sent just then
+    // was confirmed after 7 s on good Wi-Fi, so both waits are long. Together they stay below the app's 45 s of silence.
+    const bubble = await until(added, 20000);
     if (!bubble) {
       // TikTok empties the box when it accepts a message, so text still in the open chat's box was never sent.
       if (box.isConnected && stillOpen() && squash(box.textContent) === squash(target.message)) { clear(box); return ['error', 'TikTok ignored the send button']; }
       return ['unconfirmed', 'TikTok did not confirm the message'];
     }
-    await until(() => /sent|failed/.test(stateOf(added())), messageOf(bubble) ? 10000 : 700);
+    await until(() => /sent|failed/.test(stateOf(added())), messageOf(bubble) ? 20000 : 700);
     const state = stateOf(added());
     if (state === 'failed') return ['error', 'TikTok rejected the message'];
     return state === 'sending' ? ['unconfirmed', 'TikTok did not confirm the message'] : ['sent', ''];
@@ -233,7 +235,9 @@ window.feenerRun = async function (job, post) {
   const allChats = () => { const m = service('conversationManager'); return m && m.conversations ? m.conversations.toArray() : []; };
   const messages = (c) => { const l = service('messageManager').getList(c.id); return [...(l && l.toArray ? l.toArray() : l || [])].sort((a, b) => b.createdAt - a.createdAt); };
   const groupChat = (c) => c.type === 2;
-  const isNote = (m) => m.type === 1;
+  // TikTok also writes cards in both people's names, each shown to only one of them, and it can hide a message from the
+  // other person. Neither is a message that somebody got.
+  const isNote = (m) => m.type === 1 || !!m.ext && !!(m.ext['s:visible'] || m.ext['s:invisible']);
   const mineIn = (c) => { const me = selfIn(c); return (m) => String(m.sender) === me; };
 
   // The newest note that settles the count: { day, kind: 'goal' | 'back' | 'end', n, till }. Newest first in, null if none.

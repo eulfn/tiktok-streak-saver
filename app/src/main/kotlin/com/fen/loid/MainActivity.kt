@@ -319,8 +319,8 @@ class MainActivity : Activity() {
         val all = StreakService.total; val done = StreakService.done; val queue = StreakService.queue
         val looking = (StreakService.job == StreakService.FIND || StreakService.job == StreakService.CHECK) && queue.isEmpty()
         val now = queue.firstOrNull(); val flies = StreakService.sending; val sent = all > 0 && done == all
-        headline?.text = if (looking) "Looking at your chats…" else if (sent) "All sent!" else if (now == null) "Opening TikTok…" else "${now.label} is next"
-        detail?.text = if (looking) if (StreakService.found == 0) "This takes a few minutes." else "${StreakService.found} streaks so far" else if (sent) "Now I’m looking at your streaks." else "$done of $all sent"
+        headline?.text = if (StreakService.stopping) "Stopping…" else if (looking) "Looking at your chats…" else if (sent) "All sent!" else if (now == null) "Opening TikTok…" else "${now.label} is next"
+        detail?.text = if (StreakService.stopping) "One message is still on its way." else if (looking) if (StreakService.found == 0) "This takes a few minutes." else "${StreakService.found} streaks so far" else if (sent) "Now I’m looking at your streaks." else "$done of $all sent"
         // The day may have started with an earlier run in which only some got their message.
         if (StreakService.job == StreakService.SEND && all > 0) ring?.run { val day = maxOf(all, Run.byDay(store.runs())[Dates.day(System.currentTimeMillis())]?.second ?: 0); part = (day - all + done).toFloat() / day }
         bar?.level = if (all == 0) 0 else 10_000 * done / all

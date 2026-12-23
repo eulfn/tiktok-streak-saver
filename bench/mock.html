@@ -71,7 +71,7 @@
   var history = function (i, text) {
     var c = chats[i], all = c.all = [], day = 0;
     text.split(' ').forEach(function (word) {
-      var m = word.match(/^([bBmMt-])(?:x(\d+))?(?::(.+))?$/);
+      var m = word.match(/^([bBmMtc-])(?:x(\d+))?(?::(.+))?$/);
       for (var k = 0; k < (+m[2] || 1); k++, day++) {
         var at = noon(day), add = function (who, extra) { all.push(Object.assign({ createdAt: new Date(at -= 1000), sender: who, type: 7, content: { text: 'hi' }, ext: {} }, extra)); };
         if (m[3]) m[3].split('+').forEach(function (n) {
@@ -84,6 +84,7 @@
         if (m[1] === 'b' || m[1] === 't') { add('222'); if (c.group) add('333'); }
         if (m[1] === 'b' || m[1] === 'm') add(ME);
         if (m[1] === 'M') { add(ME); add(ME); add(ME); }
+        if (m[1] === 'c') { add('222', { type: 15, ext: { 's:visible': ME } }); add(ME, { type: 15, ext: { 's:visible': '222' } }); }   // a card, shown to each one separately
       }
     });
     c.loaded = 5;

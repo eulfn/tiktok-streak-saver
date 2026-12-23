@@ -36,6 +36,8 @@ class Streak(
     /** False as soon as the reading is from yesterday: nothing is known about today then. */
     fun waitsForThem(now: Long) = !group && !ended && seenDay == Dates.day(now) && me && !them
     fun waitsForMe(now: Long) = !group && !ended && seenDay == Dates.day(now) && !me
+    /** The user's own message of today is in the chat. */
+    fun hasMine(now: Long) = seenDay == Dates.day(now) && me
     fun keptToday(now: Long) = !ended && seenDay == Dates.day(now) && keptToday
 
     /** Later readings load fewer days, so days already known are kept. */

@@ -62,7 +62,10 @@ class StreakService : Service() {
         channels(this)
         foreground("Preparing…")
         if (intent?.action == STOP) {
-            if (running) finish("Stopped by user") else stopSelf()
+            if (!running) stopSelf()
+            // Cut off halfway through a message, nobody could tell whether it went out. A second tap does not wait for the answer.
+            else if (sending != null && !stopping) { stopping = true; foreground("Stopping…") }
+            else cut(STOPPED)
             return START_NOT_STICKY
         }
         val wanted = intent?.getStringExtra(MODE) ?: SEND
@@ -74,6 +77,7 @@ class StreakService : Service() {
         found = 0
         queue = emptyList()
         sending = null
+        stopping = false
         mode = wanted
         job = mode
         begin(intent?.getStringArrayExtra(ONLY)?.toSet(), intent?.getBooleanExtra(EARLY, false) == true)
@@ -110,7 +114,7 @@ class StreakService : Service() {
         foreground(if (mode == SEND) "Sending…" else "Looking at your streaks…")
         val limit = 5 * 60_000L + total * 20_000L + SCAN_MS
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Feener::Streak").apply { setReferenceCounted(false); acquire(limit + 60_000) }
-        main.postDelayed({ finish(if (mode == SEND && pending.isEmpty()) "" else "Run took too long") }, limit)   // slow streaks do not spoil a good run
+        main.postDelayed({ cut("Run took too long") }, limit)
         rx = TrafficStats.getUidRxBytes(Process.myUid()); tx = TrafficStats.getUidTxBytes(Process.myUid())
         open()
     }
@@ -162,7 +166,7 @@ class StreakService : Service() {
                 queue = listOfNotNull(pending[key], rest[m.text("after")] ?: rest.values.firstOrNull()); changed()
             }
             "sending" -> { sending = m.text("key"); changed() }
-            "result" -> { sending = null; result(m.text("key"), m.text("status"), m.text("error")) }
+            "result" -> { sending = null; result(m.text("key"), m.text("status"), m.text("error")); if (stopping) cut(STOPPED) }
             "done" -> when (val e = m.text("error")) {
                 "" -> finish("")
                 "login" -> finish(LOGIN)
@@ -181,6 +185,12 @@ class StreakService : Service() {
         changed()
         val friend = store.friends().find { it.chat == s.chat } ?: return
         log("${friend.label}: ${s.words}" + if (s.ended) " ended" else "")
+        // TikTok never confirmed today's message, but the chat has it, so nobody needs to go and check. A page that sent it
+        // itself may only believe so, hence not in the same run.
+        if (friend.failuresInARow > 0 && Dates.day(friend.lastSent) == Dates.day(now) && friend.label !in failed && s.hasMine(now)) {
+            store.changeFriend(friend.id) { successes++; failuresInARow = 0 }
+            log("${friend.label}: arrived after all")
+        }
         // Announced once, however often it is read before the time to restore it runs out.
         if (s.canRestore(now) && !(old != null && old.ended && old.till == s.till))
             alert(s.chat.hashCode(), "Your ${s.words} with ${friend.label} ended", "You can restore it in TikTok until ${clock(s.till)}.")
@@ -236,6 +246,7 @@ class StreakService : Service() {
         closePage()
         // Everyone got their message and only the look at the streaks is missing: that waits for the next run.
         if (pending.isEmpty() && (mode == SEND || scanned)) return finish("")
+        if (stopping) return finish(STOPPED)
         if (restarts++ > 0) return finish(reason)
         main.postDelayed({ if (running) open() }, 3000)
     }
@@ -247,13 +258,16 @@ class StreakService : Service() {
         web = null
     }
 
+    /** Ends a job early. Once everybody has their message only the look at the streaks is missing, and that does not spoil a good run. */
+    private fun cut(reason: String) = finish(if (mode == SEND && pending.isEmpty()) "" else reason)
+
     private fun finish(error: String) {
         if (!running) return
         sending?.let { sending = null; result(it, "unconfirmed", "Stopped while sending") }
         closePage()
         main.removeCallbacksAndMessages(null)
         val now = System.currentTimeMillis()
-        val stopped = error == "Stopped by user"
+        val stopped = error == STOPPED
         if (error == LOGIN) store.loggedIn = false
         if (pending.isNotEmpty() && !stopped) {
             retryUseful = true
@@ -292,6 +306,7 @@ class StreakService : Service() {
     /** The evening check, a search, or a message to hand-picked friends: none of these is the daily run, so its history and schedule stay as they are. */
     private fun finishExtra(error: String, stopped: Boolean, now: Long) {
         log(error.ifEmpty { "Finished" })
+        store.settle()
         var again = false
         if (mode == CHECK) {
             Alarms.setCheck(this)
@@ -322,10 +337,10 @@ class StreakService : Service() {
         stopSelf()
     }
 
-    override fun onDestroy() { if (running) finish("Stopped by the system"); super.onDestroy() }
+    override fun onDestroy() { if (running) cut("Stopped by the system"); super.onDestroy() }
 
     /** Android 15+ limits data-sync services to 6 h a day and crashes the app if this is ignored. */
-    override fun onTimeout(startId: Int, fgsType: Int) = finish("Stopped by the system")
+    override fun onTimeout(startId: Int, fgsType: Int) = cut("Stopped by the system")
 
     private fun foreground(text: String) {
         val n = notification(this, SERVICE_CHANNEL, text).setOngoing(true).setProgress(total, done, total == 0).build()
@@ -354,6 +369,7 @@ class StreakService : Service() {
         private const val REMINDER_CHANNEL = "streak_reminders"
         private const val OFFLINE = "No internet connection"
         private const val LOGIN = "TikTok login required"
+        private const val STOPPED = "Stopped by user"
         private const val PACE_MS = 3000
         private const val SERVICE_CHANNEL = "streak_service_channel"
         private const val STATUS_CHANNEL = "streak_status_channel"
@@ -366,6 +382,8 @@ class StreakService : Service() {
         var queue = emptyList<Friend>(); private set
         /** Whose message is on its way right now. */
         var sending: String? = null; private set
+        /** "Stop" was tapped meanwhile: only the answer to that message is still awaited. */
+        var stopping = false; private set
         var found = 0; private set
         var problem = ""; private set
         val lines = ArrayDeque<String>()
@@ -379,6 +397,7 @@ class StreakService : Service() {
         fun plain(error: String) = when {
             error == OFFLINE -> "No internet at that time"
             error == LOGIN -> "TikTok logged you out"
+            error == STOPPED -> "You stopped me"
             "not found" in error -> "Not found in your chats"
             "rejected" in error -> "TikTok refused the message"
             "confirm" in error || "while sending" in error -> "Maybe sent, please check"

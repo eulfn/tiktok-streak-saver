@@ -194,6 +194,10 @@ const tests = {
     const r = await run(newDriver, 'chats=20&ack=60000', job([dm(4)]));
     assert.match(r.results.user_4, /^unconfirmed/);
   },
+  async 'a message that TikTok confirms late still counts as sent'() {
+    const [shown, confirmed] = await Promise.all(['send=15000', 'ack=15000'].map((q) => run(newDriver, 'chats=20&' + q, job([dm(4)]))));
+    assert.equal(shown.results.user_4, 'sent'); assert.equal(confirmed.results.user_4, 'sent');
+  },
   async 'a message TikTok marks as received counts as sent'() {
     const r = await run(newDriver, 'chats=20&received', job([dm(4)]));
     assert.equal(r.results.user_4, 'sent');
@@ -226,6 +230,10 @@ const tests = {
   async 'page that never loads ends with an error'() {
     const r = await run(newDriver, 'chats=20&silent', job([dm(4)]));
     assert.equal(r.done.error, 'nochats');
+  },
+  async 'a card TikTok writes in both names is not a message'() {
+    const r = await scan({ 0: 'c bx2 b:goal/3 b', 1: 'm bx2 b:goal/3 b' });
+    assert.deepEqual([r.streaks['Nick 0'].me, r.streaks['Nick 0'].them, r.streaks['Nick 1'].me], [false, false, true]);
   },
   async 'streaks are counted from the last note'() {
     const r = await scan({ 0: 'b bx11 b:goal/100 bx3', 1: 'b b b:back/50+end/50 - bx9', 2: 'm b b:few/30+end/42 m bx9', 3: 't bx4 b:goal/10' });
