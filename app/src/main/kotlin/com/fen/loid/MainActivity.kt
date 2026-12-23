@@ -104,7 +104,11 @@ class MainActivity : Activity() {
         setContentView(root)
         thread { store.dropBurstData(); Updater.deleteOldDownloads(this); store.friends().forEach { Faces.of(this, it.chat) } }   // decoded before the list needs them
         checkForUpdate(quiet = true)
-        if (saved == null && !starting()) askToNotify()
+        if (saved == null && !starting()) {
+            askToNotify()
+            // Without this, everybody who updates would see no pictures until the next run
+            if (store.loggedIn && !StreakService.running && Faces.never(this) && Alarms.online(this)) runCatching { StreakService.start(this, StreakService.FIND) }
+        }
     }
 
     override fun onStart() {

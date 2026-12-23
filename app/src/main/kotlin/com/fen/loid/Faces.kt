@@ -22,6 +22,9 @@ object Faces {
     private fun owner(chat: String) = chat.replace(Regex("\\W"), "_") + "."
     private fun files(dir: File, owner: String) = dir.listFiles { f -> f.name.startsWith(owner) }.orEmpty()
 
+    /** Not even tried yet, as after the update from a version without pictures. */
+    fun never(c: Context) = !dir(c).exists()
+
     fun has(c: Context, chat: String) = files(dir(c), owner(chat)).isNotEmpty()
 
     /** Null when there is no picture yet. */
