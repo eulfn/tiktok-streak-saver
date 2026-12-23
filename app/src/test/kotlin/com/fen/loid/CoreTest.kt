@@ -223,6 +223,12 @@ class CoreTest {
     }
 
     /** The colours move all day long, so no single screenshot can show that text stays readable. 4.5 is the WCAG AA limit. */
+    @Test fun `a search counts as the evening check only after its time`() {
+        val zone = TimeZone.getTimeZone("Asia/Makassar"); val day = Schedule.nextFixed(1_798_000_000_000, 0, 0, zone)
+        for ((now, time, passed) in listOf(Triple(12, 20, false), Triple(20, 20, true), Triple(23, 20, true), Triple(12, 3, true), Triple(0, 3, false)))
+            assertEquals("$now:00, check at $time:00", passed, Schedule.passed(day + now * hour, time, 0, zone))
+    }
+
     @Test fun `profile pictures are loaded once, again only when changed, and go with the friend`() {
         val dir = java.nio.file.Files.createTempDirectory("faces").toFile(); val loaded = java.util.Collections.synchronizedList(mutableListOf<String>())
         fun sync(chats: Map<String, String>, works: Boolean = true): Int { loaded.clear(); return Faces.sync(dir, chats.keys.toList(), { chats[it].orEmpty() }) { loaded += it; if (works) it.toByteArray() else throw java.io.IOException() } }

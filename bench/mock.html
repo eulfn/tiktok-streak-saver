@@ -104,6 +104,9 @@
 
   var mock = window.mock = { chats: chats, sent: [], opened: [], pulls: 0, current: null };
 
+  var born = Date.now(), lastly = {};    // picture=<chat>:<ms>;...  these pictures come after the name, as on the live page
+  (q.get('picture') || '').split(';').filter(Boolean).forEach(function (s) { var p = s.split(':'); lastly[p[0]] = +p[1]; setTimeout(render, +p[1] + 20); });
+
   function render() {
     if (silent) return;
     spacer.style.height = chats.length * ROW + 'px';
@@ -118,7 +121,7 @@
       if (!plain) row.setAttribute('data-conv-id', chat.conv.id);
       react(row, chat.conv);
       row.innerHTML = '<img><p class="PInfoNickname"></p><p class="PInfoExtractTime"></p>';
-      if (chat.named) row.children[0].setAttribute('src', (q.get('pics') || 'about:blank?') + chat.id);   // like the live page: together with the name
+      if (chat.named && !(lastly[chat.id] > Date.now() - born)) row.children[0].setAttribute('src', (q.get('pics') || 'about:blank?') + chat.id);
       row.children[1].textContent = chat.named ? chat.title : '';
       row.children[2].textContent = chat.preview;
       var who = q.has('mixed') ? chats[(i + 1) % chats.length] : chat;

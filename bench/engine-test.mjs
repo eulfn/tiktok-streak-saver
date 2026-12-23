@@ -302,6 +302,13 @@ const tests = {
     const sent = await run(newDriver, 'chats=60&streaks=' + encodeURIComponent('44=-x9 b;45=-x9 b'), job([dm(45)], { scan: {} }));   // no streak, but their row was passed
     assert.equal(sent.results.user_45, 'sent'); assert.ok(sent.faces['0:1:45']);
   },
+  async 'a picture that comes after the name is waited for, but not forever'() {
+    const goal = 'b bx9 b:goal/10', known = Object.fromEntries(['0:1:2', '0:1:3'].map((id) => [id, { n: 20, day: today() - 1 }]));
+    const look = (late) => run(newDriver, 'chats=60&picture=' + late + '&streaks=' + encodeURIComponent(`2=${goal};3=${goal}`), job([], { scan: known, bare: Object.keys(known) }));
+    const [later, never] = [await look('2:2500'), await look('2:99999')];
+    assert.ok(later.faces['0:1:2'] && later.faces['0:1:3']);
+    assert.ok(!never.faces['0:1:2'] && never.faces['0:1:3']); assert.ok(never.ms < 6000, never.ms + ' ms');
+  },
   async 'several chats are read at the same time'() {
     const ids = [0, 1, 2, 3, 4, 5, 6, 7], r = await scan(Object.fromEntries(ids.map((i) => [i, 'b bx290 b:goal/3'])));
     assert.deepEqual(brief(r), Object.fromEntries(ids.map((i) => ['Nick ' + i, '293 +1']))); assert.ok(r.ms < 6000, r.ms + ' ms for ' + r.pulls + ' loads');

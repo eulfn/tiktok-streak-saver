@@ -687,7 +687,7 @@ class MainActivity : Activity() {
             section("Evening check")
             addFull(group {
                 addFull(flip(R.drawable.i_moon, "Check in the evening", store.evening, "I tell you who has not written back, and write to groups that were silent all day") { store.evening = it; if (store.scheduled) Alarms.setNext(this@MainActivity); reload() })
-                if (store.evening) addFull(line(R.drawable.i_clock, "Time", clock(store.eveningHour, store.eveningMinute), detail = if (store.scheduled) "" else "Works when “Send every day” is on", onClick = ::eveningSheet))
+                if (store.evening) addFull(line(R.drawable.i_clock, "Time", clock(store.eveningHour, store.eveningMinute), detail = if (!store.scheduled) "Works when “Send every day” is on" else if (store.eveningHour < 12) "Too early: friends need the day to write back" else "", onClick = ::eveningSheet))
             })
             section("Friend list")
             addFull(group {

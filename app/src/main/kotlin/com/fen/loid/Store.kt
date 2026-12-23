@@ -50,7 +50,7 @@ class Store(context: Context) {
     val eveningMinute get() = prefs.getInt("evening_minute", 0)
     fun setEvening(hour: Int, minute: Int) = edit { putInt("evening_hour", hour); putInt("evening_minute", minute) }
     val checksEvenings get() = scheduled && evening
-    /** The day of the last evening check that worked. Only after it does "has not written back" mean anything. */
+    /** The day of the last evening check that worked, or of a search after its time. Only then does "has not written back" mean anything. */
     var checkedDay get() = prefs.getInt("checked_day", 0); set(v) = edit { putInt("checked_day", v) }
 
     /** Conversation ID -> username, learned while opening chats, so later runs go straight to the right one. */

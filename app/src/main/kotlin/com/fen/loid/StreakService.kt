@@ -327,7 +327,8 @@ class StreakService : Service() {
             again = error.isNotEmpty() && !stopped && error != LOGIN && Dates.day(now + Schedule.HOUR) == Dates.day(now) && now - store.prefs.getLong("check_failed", 0) > 12 * Schedule.HOUR
             if (again) { store.prefs.edit().putLong("check_failed", now).apply(); Alarms.setAt(this, now + Schedule.HOUR, check = true) }
             if (scanned) { store.checkedDay = Dates.day(now); remind() }
-        }
+        } else if (mode == FIND && scanned && store.checksEvenings && Schedule.passed(now, store.eveningHour, store.eveningMinute, java.util.TimeZone.getDefault()))
+            store.checkedDay = Dates.day(now)   // this late, a search knows as much as the evening check
         close(when {
             mode == FIND || stopped || again -> ""
             failed.isNotEmpty() -> "Not sent to ${failed.joinToString()}: ${why.last()}"

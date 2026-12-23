@@ -19,6 +19,9 @@ object Schedule {
         return maxOf(lastRun + intervalHours * HOUR, soon)
     }
 
+    /** Whether this time of day is already over today. */
+    fun passed(now: Long, hour: Int, minute: Int, zone: TimeZone) = Dates.day(nextFixed(now, hour, minute, zone), zone) > Dates.day(now, zone)
+
     fun nextFixed(now: Long, hour: Int, minute: Int, zone: TimeZone): Long {
         val c = Calendar.getInstance(zone)
         c.timeInMillis = now

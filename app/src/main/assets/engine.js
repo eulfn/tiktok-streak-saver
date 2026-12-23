@@ -95,9 +95,9 @@ window.feenerRun = async function (job, post) {
     });
     log('No usernames in the list. Beside a name: ' + ([...fields].filter(Boolean).join(' | ') || 'nothing'));
   };
-  // Chat ID -> address of the profile picture, '' for a row without one. TikTok shows it at the same moment as the name.
-  const faces = {};
-  const see = (row) => { const img = $('img', row); faces[idOf(row)] = img && img.getAttribute('src') || faces[idOf(row)] || ''; };
+  // Chat ID -> address of the profile picture, and when its row first had a name. The picture often comes a moment later.
+  const faces = {}, titled = {};
+  const see = (row) => { const id = idOf(row), img = $('img', row); titled[id] = titled[id] || Date.now(); faces[id] = img && img.getAttribute('src') || faces[id] || ''; };
   let listEl = null;
   const scroller = () => {
     if (listEl && listEl.isConnected) return listEl;
@@ -368,8 +368,13 @@ window.feenerRun = async function (job, post) {
     });
     log('Read ' + shown.length + ' streaks in ' + Math.round((Date.now() - began) / 1000) + ' s');
     post({ t: 'scanned', count: shown.length });
-    const bare = shown.filter((id) => !(id in faces) && (!job.scan[id] || (job.bare || []).includes(id)));
-    if (bare.length) { await titles; await search(() => bare.every((id) => id in faces)); }
+    const bare = shown.filter((id) => !job.scan[id] || (job.bare || []).includes(id));
+    const lacking = () => { collect(); return bare.filter((id) => !faces[id] && !(titled[id] < Date.now() - 3000)); };   // after 3 s without one there is none
+    if (lacking().length) {
+      await titles;
+      await until(() => lacking().every((id) => !titled[id]), 3500);   // in sight already, only the picture is late
+      await search(() => !lacking().length);
+    }
     const me = $('[data-e2e="nav-profile"] img');
     post({ t: 'faces', urls: { ...faces, me: me && me.getAttribute('src') || '' } });
   };
