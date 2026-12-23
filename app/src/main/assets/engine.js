@@ -358,7 +358,11 @@ window.feenerRun = async function (job, post) {
   let lastSend = 0, opened = 0;
   const target = (test) => [...pending.values()].find(test);
   const byChat = (id) => target((t) => t.chat && t.chat === id);
-  const named = (user) => user && target((t) => !t.group && norm(t.name) === user);
+  // A chat ID is proof of who somebody is, so a name only counts for those without one: names change, and somebody else may
+  // have taken over the old one. Only when the whole list has been searched for the ID in vain, the name has to do.
+  let searched = false;
+  const isNamed = (t, name, group) => t.group === group && (searched || !t.chat) && norm(t.name) === name;
+  const named = (name, group = false) => name && target((t) => isNamed(t, name, group));
 
   const handle = async (row, pick) => {
     const id = idOf(row), title = titleOf(row), user = userOf(row), permanent = !!row.dataset.convId;
@@ -370,12 +374,12 @@ window.feenerRun = async function (job, post) {
     if (!chat) {
       log('Chat did not open in time');
       // Not the same as "not found", which turns a friend off after three runs.
-      const t = pick || byChat(id) || target((t) => t.group && isGroup(row) !== false && norm(t.name) === norm(title)) || permanent && named(known[id]) || named(user);
+      const t = pick || byChat(id) || isGroup(row) !== false && named(norm(title), true) || permanent && named(known[id]) || named(user);
       if (t) { pending.delete(t.key); post({ t: 'result', key: t.key, status: 'error', error: 'Chat did not open' }); }
       return;
     }
     // A known chat ID is proof of who this is, even if the friend has changed their username since.
-    let t = pick || byChat(id) || (chat.group ? target((t) => t.group && norm(t.name) === norm(title))
+    let t = pick || byChat(id) || (chat.group ? named(norm(title), true)
       : permanent && named(known[id]) || named(chat.user));
     if (pick && !chat.group) t = null;
     if (!chat.group && known[id] !== chat.user && (chat.user || permanent && !(id in known))) {
@@ -391,7 +395,7 @@ window.feenerRun = async function (job, post) {
     const [status, error] = stillOpen() ? await deliver(t, stillOpen) : ['error', 'Chat changed before sending'];
     lastSend = Date.now();
     // The same person may be on the list twice, once found and once typed in. One message is enough.
-    const same = (o) => o.chat === id || !o.group && !!chat.user && norm(o.name) === chat.user;
+    const same = (o) => o.chat === id || !!chat.user && isNamed(o, chat.user, false);
     for (const o of [t, ...[...pending.values()].filter((o) => o !== t && same(o))]) {
       pending.delete(o.key);
       post({ t: 'result', key: o.key, status, error });
@@ -434,7 +438,10 @@ window.feenerRun = async function (job, post) {
   const learned = new Set(Object.values(known));
   if (target((t) => !t.group && !t.chat && !learned.has(norm(t.name)))) await usernames();   // somebody can only be found by theirs
   // 1: chats that belong to a target: by their ID, or by a username learned earlier or given in the list.
-  const all = await walk(() => pending.size, (c) => byChat(c.id) || c.group !== false && target((t) => t.group && norm(t.name) === norm(c.title)) || c.group !== true && (named(known[c.id]) || named(c.user)));
+  const wanted = (c) => byChat(c.id) || c.group !== false && named(norm(c.title), true) || c.group !== true && (named(known[c.id]) || named(c.user));
+  const all = await walk(() => pending.size, wanted);
+  searched = true;
+  if ([...all.values()].some(wanted)) await walk(() => false, wanted);   // e.g. a list that was made with another TikTok account
   // Only where the list gives no username, chats have to be opened to find out. 2: those never identified.
   const unsure = [...all.values()].some((c) => c.group !== true && !c.user);
   if (unsure && dmPending()) await walk(dmPending, (c) => c.group !== true && (c.user ? named(c.user) : !(c.id in known)));
@@ -443,7 +450,7 @@ window.feenerRun = async function (job, post) {
   if (unsure && dmPending()) await walk(dmPending, (c, position) => c.group !== true && (c.user ? named(c.user) : position <= 40));
 
   // Older versions accepted part of a group's name. Honour that only when it is unambiguous.
-  for (const t of [...pending.values()].filter((t) => t.group)) {
+  for (const t of [...pending.values()].filter((t) => t.group && !t.chat)) {
     const hits = [...all].filter(([id, c]) => (c.group === null ? !known[id] : c.group) && norm(c.title).includes(norm(t.name)));
     if (hits.length > 1) {
       pending.delete(t.key);

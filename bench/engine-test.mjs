@@ -147,6 +147,25 @@ const tests = {
     const r = await run(newDriver, 'chats=20', job([{ ...dm(5), key: 'k', name: 'old_name' }], { known: { ...learnedFor(20), '0:1:5': 'old_name' } }));
     assert.deepEqual(r.sent.map((s) => s.to), ['user_5']); assert.equal(r.opened, 1); assert.equal(r.renamed.user, 'user_5');
   },
+  async 'someone who took over the old username of a friend gets nothing'() {
+    // The friend in chat 15 was user_5 before. Now somebody else has that name, further up in the list.
+    for (const known of [{}, { '0:1:5': 'user_5' }]) for (const place of ['', '&streaks=' + encodeURIComponent('0=b bx3')]) {
+      const r = await run(newDriver, 'chats=20' + place, job([{ key: 'k', chat: '0:1:15', name: 'user_5', group: false, message: 'x' }], { known }));
+      assert.deepEqual(r.sent.map((s) => s.to), ['user_15']); assert.equal(r.renamed.user, 'user_15'); assert.equal(r.opened, 1);
+    }
+    // Both are on the list: each gets their own message.
+    const both = await run(newDriver, 'chats=20', job([{ ...dm(5, 'new'), key: 'new' }, { ...dm(5, 'old'), key: 'old', chat: '0:1:15' }]));
+    assert.deepEqual(both.sent.map((s) => s.to + ' ' + s.text).sort(), ['user_15 old', 'user_5 new']);
+  },
+  async 'a group that was renamed or left is not mixed up with one of a similar name'() {
+    const group = (key, chat, name) => ({ key, chat, name, group: true, message: 'x' });
+    const r = await run(newDriver, 'chats=30', job([group('renamed', '7:2:19', 'Group 9'), group('left', '7:2:99', 'Group 2')]));
+    assert.deepEqual(r.sent.map((s) => s.to), ['Group 19']); assert.match(r.results.left, /^notfound/);
+  },
+  async 'where the chat ID is of no use, the name still finds the friend'() {
+    const friend = { ...dm(5), chat: '0:7:5' };   // from another TikTok account; and a page that shows no IDs at all
+    for (const q of ['chats=20', 'chats=20&plain']) assert.deepEqual((await run(newDriver, q, job([friend, { ...grp(9), chat: '7:9:9' }]))).sent.map((s) => s.to).sort(), ['Group 9', 'user_5']);
+  },
   async 'a friend who is gone does not make later runs open every chat'() {
     const r = await run(newDriver, 'chats=200', job([{ ...dm(0), key: 'ghost', name: 'ghost' }], { known: learnedFor(200) }));
     assert.match(r.results.ghost, /^notfound/); assert.ok(r.opened <= (mode ? 40 : 0), r.opened + ' opened');
