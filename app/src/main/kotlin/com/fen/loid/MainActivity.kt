@@ -11,6 +11,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.LayerDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -123,9 +124,10 @@ class MainActivity : Activity() {
     /** Who has not written back is only as true as the last look, so opening the app takes a new one, unless every streak is safe for today anyway. */
     private val peek = Runnable {
         val now = System.currentTimeMillis()
-        if (starting() || !store.loggedIn || StreakService.running || now - looked in 0 until LOOK_EVERY || !Alarms.online(this)) return@Runnable
+        val every = if (getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered) Schedule.HOUR else LOOK_EVERY   // a look costs about 1 MB
+        if (starting() || !store.loggedIn || StreakService.running || now - looked in 0 until every || !Alarms.online(this)) return@Runnable
         // Without the pictures, everybody who updates would see none until the next run
-        if (!Faces.never(this) && (now - store.streaksSeen in 0 until LOOK_EVERY || store.streaks().none { it.alive(now) && !it.keptToday(now) })) return@Runnable
+        if (!Faces.never(this) && (now - store.streaksSeen in 0 until every || store.streaks().none { it.alive(now) && !it.keptToday(now) })) return@Runnable
         looked = now
         runCatching { StreakService.start(this, StreakService.FIND, quiet = true) }
     }

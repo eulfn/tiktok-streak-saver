@@ -27,7 +27,7 @@ Runs start at the time you chose, or every 23 hours. If something fails, Feener 
 
 A streak needs both of you, and Feener can only write for you. So once a day, at 20:00 unless you change it, it looks at your chats and tells you who has not written back yet. It never sends your friends an extra message for that. It also tells you when a streak has ended and until when TikTok lets you restore it.
 
-In your list, a grey flame means that you are still waiting for them: they have not written back since your last message, or nobody has written in the group today. Feener takes a new look when you open it, if the last one is more than 15 minutes old.
+In your list, a grey flame means that you are still waiting for them: they have not written back since your last message, or nobody has written in the group today. Feener takes a new look when you open it, if the last one is more than 15 minutes old (an hour on mobile data).
 
 Groups are different: there, one message from anyone is enough. A group that is switched on gets a message at the evening check, and only if nobody has written all day.
 
