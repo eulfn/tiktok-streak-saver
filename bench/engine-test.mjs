@@ -26,6 +26,7 @@ const newDriver = (job) => `${engine}
     if (m.t === 'log') out.logs.push(m.m);
     if (m.t === 'streak') (out.streaks ||= {})[m.name] = m;
     if (m.t === 'faces') out.faces = m.urls;
+    if (m.t === 'group') (out.groups ||= {})[m.key] = m.id;
     if (m.t === 'done') { out.done = m; done(); }
   }).catch((e) => { out.crash = String(e.stack); done(); }); })();`;
 
@@ -301,6 +302,25 @@ const tests = {
     assert.deepEqual(Object.keys(first.streaks), ['Group 49']); assert.ok(first.faces['7:2:49']);
     const sent = await run(newDriver, 'chats=60&streaks=' + encodeURIComponent('44=-x9 b;45=-x9 b'), job([dm(45)], { scan: {} }));   // no streak, but their row was passed
     assert.equal(sent.results.user_45, 'sent'); assert.ok(sent.faces['0:1:45']);
+  },
+  async 'the app hears when a friend it knows has changed their name'() {
+    const goal = 'b bx9 b:goal/10', n = { n: 20, day: today() - 1 }, known = { '0:1:2': 'old_name', '0:1:45': 'user_45' };
+    const look = (targets) => run(newDriver, 'chats=60&steps=100&streaks=' + encodeURIComponent(`2=${goal};45=${goal};9=t tx5`), job(targets, { scan: { '0:1:2': n, '0:1:45': n, '7:2:9': n }, known }));
+    const short = await look([]);
+    assert.deepEqual(Object.keys(short.streaks).sort(), ['', 'Group 9', 'Nick 2']);   // 45 is out of sight: no name, so the app keeps what it has
+    assert.equal(short.streaks['Nick 2'].user, mode ? 'old_name' : 'user_2'); assert.deepEqual(short.learned, mode ? {} : { '0:1:2': 'user_2' });
+    const sent = await look([{ ...dm(45), chat: '0:1:45' }]);
+    assert.equal(sent.results.user_45, 'sent'); assert.ok(sent.streaks['Nick 45'], 'passed on the way, but not reported');
+  },
+  async 'an old group name is only given up when no group has it any more'() {
+    const groups = [{ key: 'there', name: ' group  19' }, { key: 'gone', name: 'Group 5' }];
+    const look = (q, extra = {}) => run(newDriver, 'chats=60' + q + '&steps=600', job([], { scan: {}, groups, ...extra }));
+    const [all, slow, twice, unnamed, none] = await Promise.all([look(''), look('&steps=60000'), look('&dup=19,29'), look('&unnamed=39'), look('', { groups: [] })]);
+    assert.deepEqual(all.groups, { there: '7:2:19', gone: '' });
+    assert.deepEqual(slow.groups, undefined, 'judged before all chats were there'); assert.ok(slow.done && slow.gap < 30000, slow.gap + ' ms without a word');
+    assert.deepEqual(twice.groups, { there: '', gone: '' }); assert.equal(unnamed.groups, undefined);
+    assert.ok(none.ms < all.ms, 'waited for nothing');
+    assert.equal((await look('&dup=19,29', { groups: [{ key: 'which', name: 'Same name' }] })).groups, undefined);
   },
   async 'a picture that comes after the name is waited for, but not forever'() {
     const goal = 'b bx9 b:goal/10', known = Object.fromEntries(['0:1:2', '0:1:3'].map((id) => [id, { n: 20, day: today() - 1 }]));

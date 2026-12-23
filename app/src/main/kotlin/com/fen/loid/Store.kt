@@ -28,10 +28,11 @@ class Store(context: Context) {
     /** Adds or replaces one streak and ties it to a friend. A new one becomes a friend that is switched off until the user says otherwise. */
     fun saveStreak(new: Streak, now: Long = System.currentTimeMillis()): Streak = synchronized(lock) {
         val all = streaks()
-        val s = new.with(all.find { it.chat == new.chat })
+        val old = all.find { it.chat == new.chat }
+        val s = new.with(old)
         edit { putString(STREAKS, Streak.listToJson(all.filter { it.chat != s.chat && (it.alive(now) || now - it.seen < 3 * Dates.DAY) } + s)) }
         changeFriends { l ->
-            if (!Friend.tie(l, s.chat, s.group, s.user, s.name) && s.name.isNotBlank() && s.alive(now) && s.chat !in hidden) {
+            if (!Friend.tie(l, s.chat, s.group, s.user, s.name, before = old?.name.orEmpty()) && s.name.isNotBlank() && s.alive(now) && s.chat !in hidden) {
                 l += Friend(username = s.user, displayName = s.name, enabled = false, group = s.group, chat = s.chat)
                 fresh += s.chat
             }
@@ -50,8 +51,6 @@ class Store(context: Context) {
     val eveningMinute get() = prefs.getInt("evening_minute", 0)
     fun setEvening(hour: Int, minute: Int) = edit { putInt("evening_hour", hour); putInt("evening_minute", minute) }
     val checksEvenings get() = scheduled && evening
-    /** The day of the last evening check that worked, or of a search after its time. Only then does "has not written back" mean anything. */
-    var checkedDay get() = prefs.getInt("checked_day", 0); set(v) = edit { putInt("checked_day", v) }
 
     /** Conversation ID -> username, learned while opening chats, so later runs go straight to the right one. */
     fun knownChats(): JSONObject = runCatching { JSONObject(prefs.getString(CHATS, null) ?: "{}") }.getOrElse { JSONObject() }

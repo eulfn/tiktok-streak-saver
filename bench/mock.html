@@ -13,6 +13,7 @@
   ?streaks gives some chats a message history, as TikTok's own objects hold it (see "Streaks" below).
   ?steps=ms has those objects arrive as on TikTok, latest chats first: 25 with the list, then ten more every so many ms.
   ?keep remembers sent messages over a reload, so that a later look at the streaks sees them.
+  ?dup=1,2 gives chats the same name, and ?unnamed=9 a group none.
   ?received ends messages in "received", the state after "succeeded", as 3 of 14 real ones did.
   Trouble while sending: ?draft leaves old text in the box, ?cut=n keeps only n letters of what is typed, ?jump opens
   another chat during typing, and ?echo has the friend send the same text at the same moment.
@@ -43,6 +44,7 @@
   }
   // Decoy: a DM whose last message mentions a group by name must never be picked for that group.
   if (q.has('decoy')) chats[+q.get('decoy')].preview = 'see you in Group 9 later';
+  if (q.has('unnamed')) chats[+q.get('unnamed')].title = '';
   if (q.has('dup')) q.get('dup').split(',').forEach(function (i) { chats[+i].title = 'Same name'; });
   // Arrival order under ?grow: five scattered chats first, then the rest from the top, ten at a time.
   chats.forEach(function (c, i) { c.rank = i; c.named = !q.has('names'); });

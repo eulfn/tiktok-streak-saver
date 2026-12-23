@@ -64,7 +64,7 @@ object Alarms {
 /** A job may not start a foreground service from the background, but an exact alarm may, so it only pulls the alarm forward. */
 class OnlineJob : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
-        if (Store(this).scheduled && !StreakService.running) Alarms.setAt(this, System.currentTimeMillis() + 1000)
+        if (Store(this).scheduled && !StreakService.busy) Alarms.setAt(this, System.currentTimeMillis() + 1000)
         return false
     }
     override fun onStopJob(params: JobParameters?) = false
@@ -73,7 +73,7 @@ class OnlineJob : JobService() {
 /** Alarms are lost on reboot, and wrong after a clock or time zone change. */
 class RearmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        if (Store(c).scheduled && !StreakService.running) Alarms.setNext(c)
+        if (Store(c).scheduled && !StreakService.busy) Alarms.setNext(c)
     }
 }
 
@@ -81,7 +81,7 @@ class RearmReceiver : BroadcastReceiver() {
 class BatteryLowReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val store = Store(c)
-        if (store.sendOnBatteryLow && store.scheduled && !StreakService.running && store.due(early = true).isNotEmpty() && store.claimBatteryRun())
+        if (store.sendOnBatteryLow && store.scheduled && !StreakService.busy && store.due(early = true).isNotEmpty() && store.claimBatteryRun())
             Alarms.setAt(c, System.currentTimeMillis() + 1000, early = true)
     }
 }

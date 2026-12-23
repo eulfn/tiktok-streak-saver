@@ -27,6 +27,8 @@ Runs start at the time you chose, or every 23 hours. If something fails, Feener 
 
 A streak needs both of you, and Feener can only write for you. So once a day, at 20:00 unless you change it, it looks at your chats and tells you who has not written back yet. It never sends your friends an extra message for that. It also tells you when a streak has ended and until when TikTok lets you restore it.
 
+In your list, a grey flame means that you are still waiting for them: they have not written back since your last message, or nobody has written in the group today. Feener takes a new look when you open it, if the last one is more than 15 minutes old.
+
 Groups are different: there, one message from anyone is enough. A group that is switched on gets a message at the evening check, and only if nobody has written all day.
 
 ## How it works
@@ -36,7 +38,7 @@ alarm -> foreground service -> tiktok.com/messages in a hidden WebView -> engine
 ```
 
 - `engine.js` is loaded once per run and goes through the chat list for all friends together.
-- Chats are recognised by TikTok's conversation ID, which holds both accounts' permanent numbers. So a friend can change their username or nickname, and somebody who takes over the old one gets nothing. Which username belongs to which chat is read from the chat list, so only your friends' chats are opened, from the first run on. If TikTok ever takes the usernames out of the list, Feener opens chats to find out.
+- Chats are recognised by TikTok's conversation ID, which holds both accounts' permanent numbers. So a friend can change their username or nickname, and somebody who takes over the old one gets nothing. The name in your list changes along, also for groups, unless you gave them a name yourself. Which username belongs to which chat is read from the chat list, so only your friends' chats are opened, from the first run on. If TikTok ever takes the usernames out of the list, Feener opens chats to find out.
 - The open chat is checked again right before sending, and a message counts as sent only when TikTok says so. If the outcome is unknown, Feener reports it and does not send again. The next time it reads your streaks, at the latest in the evening check, it looks into the chat and clears the warning if a message of yours from today is there.
 - TikTok counts days, so with a daily time every friend gets one message per calendar day. If you already sent by hand, that day's run leaves them out, unless waiting for the next one could leave out a day. With the 23-hour cycle a friend is due again after half a cycle.
 - TikTok's website does not show streaks. Feener counts them itself, from the notes TikTok puts in a chat when a streak reaches a goal, ends or is restored, plus the days since then on which you both wrote. Checked against 171 of those notes, 151 counts were exact and the others 1 to 3 days too low. A streak that has no note yet is listed without a number.

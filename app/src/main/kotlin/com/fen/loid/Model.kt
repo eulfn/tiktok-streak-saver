@@ -39,9 +39,10 @@ class Friend(
     companion object {
         /**
          * Ties a chat to the friend it belongs to, and says whether there is one. If the user had already typed in someone who was
-         * also found, the two become one entry, so that nobody is on the list twice.
+         * also found, the two become one entry, so that nobody is on the list twice. When somebody changes their name, or a group
+         * gets a new one, the entry changes too, unless the user has chosen another name than TikTok's. [before]: what TikTok said last time.
          */
-        fun tie(all: MutableList<Friend>, chat: String, group: Boolean, user: String, name: String): Boolean {
+        fun tie(all: MutableList<Friend>, chat: String, group: Boolean, user: String, name: String, before: String = ""): Boolean {
             val found = all.find { it.chat == chat }
             val key = if (group) name else user
             val typed = if (key.isEmpty()) null else all.find { it !== found && it.chat.isEmpty() && it.group == group && it.target.equals(key, true) }
@@ -52,8 +53,8 @@ class Friend(
                 all -= found
             }
             f.chat = chat
-            if (f.displayName.isEmpty()) f.displayName = name
-            if (f.username.isEmpty()) f.username = user
+            if (f.displayName.isEmpty() || name.isNotBlank() && f.displayName.equals(before, true)) f.displayName = name
+            if (user.isNotEmpty()) f.username = user
             return true
         }
 

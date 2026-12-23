@@ -33,6 +33,14 @@ class Streak(
     fun alive(now: Long) = if (ended) till > now else idle + (Dates.day(now) - seenDay).coerceAtMost(1) <= 3
     fun canRestore(now: Long) = ended && till > now
 
+    /** The first day on which the user wrote and got no answer since. Null when they answered. It stays until a later look finds an answer. */
+    val owed: Int? get() {
+        val answer = week.filterValues { it and 2 != 0 }.keys.maxOrNull() ?: 0
+        return if (group || ended) null else week.filter { (day, who) -> who == 1 && day > answer }.keys.minOrNull()
+    }
+    /** Somebody else has to write before the streak is safe again. In a group that can be anybody. */
+    fun waits(now: Long) = owed != null || group && !ended && seenDay == Dates.day(now) && !keptToday
+
     /** False as soon as the reading is from yesterday: nothing is known about today then. */
     fun waitsForThem(now: Long) = !group && !ended && seenDay == Dates.day(now) && me && !them
     fun waitsForMe(now: Long) = !group && !ended && seenDay == Dates.day(now) && !me

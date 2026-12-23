@@ -71,8 +71,12 @@ class StreakService : Service() {
             return START_NOT_STICKY
         }
         val wanted = intent?.getStringExtra(MODE) ?: SEND
+        val unasked = intent?.getBooleanExtra(QUIET, false) == true
+        // Nobody is waiting for a look the app takes by itself, so anything else takes its place.
+        if (running && quiet && !unasked) { closePage(); main.removeCallbacksAndMessages(null); wake?.release(); scanned = false; restarts = 0; running = false }
         if (running) { if (wanted != FIND && intent?.hasExtra(ONLY) != true && (wanted != mode || picked)) missed = wanted; return comeback() }
         running = true
+        quiet = unasked
         started = System.currentTimeMillis()
         lines.clear()
         done = 0
@@ -154,6 +158,7 @@ class StreakService : Service() {
             .put("targets", JSONArray(pending.values.map { JSONObject().put("key", it.id).put("chat", it.chat).put("name", it.target).put("group", it.group).put("message", messages[it.id]).put("ifQuiet", mode == CHECK) }))
             .put("scan", JSONObject().apply { store.streaks().forEach { put(it.chat, it.base()) } }).put("scanMs", SCAN_MS)
             .put("bare", JSONArray(store.friends().map { it.chat }.filter { it.isNotEmpty() && !Faces.has(this, it) }))
+            .put("groups", JSONArray(if (quiet) emptyList() else store.friends().filter { it.group && !it.enabled && it.chat.isEmpty() && it.target.isNotBlank() }.map { JSONObject().put("key", it.id).put("name", it.target) }))
             .put("known", store.knownChats()).put("paceMs", PACE_MS).put("dryRun", BuildConfig.DRY_RUN)
         val engine = assets.open("engine.js").bufferedReader().use { it.readText() }
         val post = "(m) => StreakApp.post(JSON.stringify(m))"
@@ -173,6 +178,11 @@ class StreakService : Service() {
             }
             "streak" -> streak(Streak.fromJson(m, System.currentTimeMillis()))
             "scanned" -> { store.streaksSeen = System.currentTimeMillis(); scanned = true }
+            "group" -> store.changeFriends { l ->
+                val f = l.find { it.id == m.text("key") } ?: return@changeFriends
+                if (m.text("id").isNotEmpty()) Friend.tie(l, m.text("id"), group = true, user = "", name = f.displayName)
+                else if (!f.enabled) { l -= f; log("${f.label}: taken off the list, no group has this name any more") }
+            }
             "renamed" -> { log("Username changed to ${m.text("user")}"); store.changeFriend(m.text("key")) { username = m.text("user") } }
             "next" -> {
                 val key = m.text("key"); val rest = pending.filterKeys { it != key }
@@ -326,9 +336,8 @@ class StreakService : Service() {
             // One more try while the evening is still young enough to do something about it.
             again = error.isNotEmpty() && !stopped && error != LOGIN && Dates.day(now + Schedule.HOUR) == Dates.day(now) && now - store.prefs.getLong("check_failed", 0) > 12 * Schedule.HOUR
             if (again) { store.prefs.edit().putLong("check_failed", now).apply(); Alarms.setAt(this, now + Schedule.HOUR, check = true) }
-            if (scanned) { store.checkedDay = Dates.day(now); remind() }
-        } else if (mode == FIND && scanned && store.checksEvenings && Schedule.passed(now, store.eveningHour, store.eveningMinute, java.util.TimeZone.getDefault()))
-            store.checkedDay = Dates.day(now)   // this late, a search knows as much as the evening check
+            if (scanned) remind()
+        }
         close(when {
             mode == FIND || stopped || again -> ""
             failed.isNotEmpty() -> "Not sent to ${failed.joinToString()}: ${why.last()}"
@@ -379,6 +388,7 @@ class StreakService : Service() {
         const val EARLY = "early"
         private const val ONLY = "only"
         private const val MODE = "mode"
+        private const val QUIET = "quiet"
         private const val SCAN_MS = 240_000L
         private const val REMINDER_CHANNEL = "streak_reminders"
         private const val OFFLINE = "No internet connection"
@@ -389,6 +399,9 @@ class StreakService : Service() {
         private const val STATUS_CHANNEL = "streak_status_channel"
 
         var running = false; private set
+        /** The app looks by itself. The screens stay as they are meanwhile. */
+        var quiet = false; private set
+        val busy get() = running && !quiet
         var done = 0; private set
         var total = 0; private set
         /** What the running job is, who gets a message now and who after that, how many streaks it has read, and what went wrong with the last job. */
@@ -422,8 +435,8 @@ class StreakService : Service() {
         }
 
         /** [only] holds friend IDs and sends to them right away, even if they already got their message today. [early] does not wait for the daily run. */
-        fun start(c: Context, mode: String = SEND, only: List<String>? = null, early: Boolean = false) {
-            val i = Intent(c, StreakService::class.java).putExtra(MODE, mode).putExtra(EARLY, early).apply { only?.let { putExtra(ONLY, it.toTypedArray()) } }
+        fun start(c: Context, mode: String = SEND, only: List<String>? = null, early: Boolean = false, quiet: Boolean = false) {
+            val i = Intent(c, StreakService::class.java).putExtra(MODE, mode).putExtra(EARLY, early).putExtra(QUIET, quiet).apply { only?.let { putExtra(ONLY, it.toTypedArray()) } }
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
         }
 

@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     private var scroll: ScrollView? = null
     private var sheet: Sheet? = null
     private var wasRunning = false
+    private var wasLooking = false
     private var shownAt = 0L
     // Changed in place while something is running
     private var headline: TextView? = null
@@ -76,7 +77,10 @@ class MainActivity : Activity() {
     private var ring: Day? = null
     private var nextUp: String? = null
     private var flying: String? = null
-    private val refresh = Runnable { if (StreakService.running != wasRunning) finished() else if (wasRunning) progress() }
+    private val refresh = Runnable {
+        if (StreakService.busy != wasRunning) finished() else if (wasRunning) progress() else if (wasLooking && !StreakService.running) reload()
+        wasLooking = StreakService.running
+    }
     private val minute = object : BroadcastReceiver() {
         private var last = -1
         /** The colours change four times a day, and the calendar at midnight. */
@@ -104,23 +108,30 @@ class MainActivity : Activity() {
         setContentView(root)
         thread { store.dropBurstData(); Updater.deleteOldDownloads(this); store.friends().forEach { Faces.of(this, it.chat) } }   // decoded before the list needs them
         checkForUpdate(quiet = true)
-        if (saved == null && !starting()) {
-            askToNotify()
-            // Without this, everybody who updates would see no pictures until the next run
-            if (store.loggedIn && !StreakService.running && Faces.never(this) && Alarms.online(this)) runCatching { StreakService.start(this, StreakService.FIND) }
-        }
+        if (saved == null && !starting()) askToNotify()
     }
 
     override fun onStart() {
         super.onStart()
-        if (store.scheduled && !StreakService.running) Alarms.setNext(this)   // a force stop wipes alarms
+        if (store.scheduled && !StreakService.busy) Alarms.setNext(this)   // a force stop wipes alarms
         StreakService.listener = { main.removeCallbacks(refresh); main.post(refresh) }
         registerReceiver(minute, IntentFilter(Intent.ACTION_TIME_TICK))
         show(tab, keep = scroll != null)
+        main.postDelayed(peek, 1000)   // starting TikTok's page holds up the screen, which must be complete by then
+    }
+
+    /** Who has not written back is only as true as the last look, so opening the app takes a new one, unless every streak is safe for today anyway. */
+    private val peek = Runnable {
+        val now = System.currentTimeMillis()
+        if (starting() || !store.loggedIn || StreakService.running || now - looked in 0 until LOOK_EVERY || !Alarms.online(this)) return@Runnable
+        // Without the pictures, everybody who updates would see none until the next run
+        if (!Faces.never(this) && (now - store.streaksSeen in 0 until LOOK_EVERY || store.streaks().none { it.alive(now) && !it.keptToday(now) })) return@Runnable
+        looked = now
+        runCatching { StreakService.start(this, StreakService.FIND, quiet = true) }
     }
 
     override fun onStop() {
-        StreakService.listener = null; main.removeCallbacks(refresh); unregisterReceiver(minute)
+        StreakService.listener = null; main.removeCallbacks(refresh); main.removeCallbacks(peek); unregisterReceiver(minute)
         if (tab == FRIENDS && !isChangingConfigurations) store.fresh = emptySet()
         super.onStop()
     }
@@ -141,7 +152,8 @@ class MainActivity : Activity() {
         state = state()
         val start = starting()
         tab = if (start) HOME else index
-        wasRunning = StreakService.running
+        wasRunning = StreakService.busy
+        wasLooking = StreakService.running
         shownAt = SystemClock.uptimeMillis()
         headline = null; detail = null; bar = null; ring = null; scroll = null
         body.removeAllViews(); foot.removeAllViews(); nav.removeAllViews()
@@ -220,7 +232,7 @@ class MainActivity : Activity() {
         val on = store.friends().filter { it.enabled && it.reachable }
         val due = store.due(early = true); val last = lastToday()
         return when {
-            StreakService.running -> State.RUN
+            StreakService.busy -> State.RUN
             starting() -> State.START
             !store.loggedIn -> State.OUT
             on.isEmpty() -> State.NOBODY
@@ -348,9 +360,10 @@ class MainActivity : Activity() {
         val all = store.streaks().filter { it.alive(now) && it.chat in by }.sortedByDescending { it.n ?: 0 }
         all.find { it.canRestore(now) }?.let { s -> return "Your ${s.words} with ${by[s.chat]!!.label} ended. You can restore it until ${clock(s.till)}." to { friendSheet(by[s.chat]!!.id) } }
         store.fresh.size.let { if (it > 0 && state != State.RUN) return (if (it == 1) "I found a new streak" else "I found $it new streaks") to { show(FRIENDS) } }
-        val waiting = if (store.checkedDay == Dates.day(now)) all.filter { it.waitsForThem(now) }.map { by[it.chat]!!.label } else emptyList()
+        val waiting = all.filter { it.owed != null }
         if (waiting.isEmpty()) return null
-        return (if (waiting.size > 3) "${waiting.size} friends have" else names(waiting) + if (waiting.size == 1) " has" else " have") + " not written back today" to { show(FRIENDS) }
+        return (if (waiting.size > 3) "${waiting.size} friends have" else names(waiting.map { by[it.chat]!!.label }) + if (waiting.size == 1) " has" else " have") +
+            " not written back" + (if (waiting.all { it.owed == Dates.day(now) }) " today" else "") to { show(FRIENDS) }
     }
 
     private fun calendar(weeks: Int, enter: Boolean) = column {
@@ -416,7 +429,7 @@ class MainActivity : Activity() {
 
     // ── First start ──
     private fun start() {
-        val loggedIn = store.loggedIn; val all = store.friends(); val running = StreakService.running
+        val loggedIn = store.loggedIn; val all = store.friends(); val running = StreakService.busy
         val step = if (!loggedIn) 0 else if (all.none { it.enabled }) 1 else 2
         val content = column {
             gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), insetTop + dp(276), dp(16), 0)
@@ -478,7 +491,7 @@ class MainActivity : Activity() {
     private fun sorted(all: List<Friend>): List<Friend> { val n = store.streaks().associate { it.chat to if (it.ended) -1 else it.count ?: 0 }; return all.sortedWith(compareBy({ !it.enabled }, { -(n[it.chat] ?: -1) })) }
 
     private fun friends() {
-        val all = sorted(store.friends()); val fresh = store.fresh; val running = StreakService.running
+        val all = sorted(store.friends()); val fresh = store.fresh; val running = StreakService.busy
         val (new, known) = all.partition { it.chat in fresh && it.chat.isNotEmpty() }
         val content = list {
             if (new.isNotEmpty()) {
@@ -521,7 +534,7 @@ class MainActivity : Activity() {
     })
 
     private fun count(s: Streak, size: Int) = row(3) {
-        addView(icon(R.drawable.i_fire_fill, size, if (s.ended) look.muted else Palette.FLAME)); if (s.label.isNotEmpty()) addView(text(s.label, size, weight = 800))
+        addView(icon(R.drawable.i_fire_fill, size, if (s.ended || s.waits(System.currentTimeMillis())) look.muted else Palette.FLAME)); if (s.label.isNotEmpty()) addView(text(s.label, size, weight = 800))
         contentDescription = if (s.label.isEmpty()) "Streak" else "${s.label} days"
     }
 
@@ -529,18 +542,21 @@ class MainActivity : Activity() {
 
     /** One short line about a friend, and whether it is bad news. */
     private fun status(f: Friend, s: Streak?, now: Long): Pair<String, Boolean> {
-        val checked = store.checkedDay == Dates.day(now)
+        val owed = s?.owed
         return when {
             s != null && s.canRestore(now) -> "Ended. Restore it until ${clock(s.till)}" to true
             f.enabled && f.failuresInARow > 0 && f.lastError.isNotEmpty() -> f.lastError to true
-            !f.enabled -> (if (s != null && checked && s.waitsForMe(now)) "You have not written today" else "Switched off") to false
+            owed != null -> "Has not written back ${since(owed, now)}" to false
+            f.group && s?.waits(now) == true -> "Nobody has written today" to false
+            !f.enabled -> (if (s?.waitsForMe(now) == true) "You have not written today" else "Switched off") to false
             f.group && s?.keptToday(now) == true -> "Someone wrote today" to false
-            checked && s?.waitsForThem(now) == true -> "Has not written back today" to false
             f.lastSent > 0 -> "Sent ${day(f.lastSent)}, ${clock(f.lastSent)}" to false
             f.group && store.checksEvenings -> "If nobody writes by ${clock(store.eveningHour, store.eveningMinute)}" to false
             else -> "Not sent yet" to false
         }
     }
+
+    private fun since(d: Int, now: Long) = if (d == Dates.day(now)) "today" else "since " + day(now - (Dates.day(now) - d) * Dates.DAY).removePrefix("on ")
 
     private fun friendSheet(id: String) { store.friends().find { it.id == id }?.let(::friendSheet) }
     private fun friendSheet(f: Friend) = open { s ->
@@ -554,7 +570,7 @@ class MainActivity : Activity() {
             addFull(week(streak, now))
             val (words, bad) = when {
                 streak.canRestore(now) -> "This streak ended. You can restore it in TikTok until ${clock(streak.till)}." to true
-                Dates.day(streak.seen) != Dates.day(now) -> "I last looked ${day(streak.seen)} at ${clock(streak.seen)}." to false
+                Dates.day(streak.seen) != Dates.day(now) -> (streak.owed?.let { "${f.label} has not written back ${since(it, now)}. " }.orEmpty() + "I last looked ${day(streak.seen)} at ${clock(streak.seen)}.") to false
                 streak.keptToday(now) -> "Safe for today." to false
                 streak.group -> "Nobody has written today." to false
                 streak.waitsForThem(now) -> "You wrote today. ${f.label} had not written back at ${clock(streak.seen)}." to false
@@ -564,7 +580,7 @@ class MainActivity : Activity() {
         }
         addFull(group {
             addFull(flip(R.drawable.i_bell, "Send every day", f.enabled, if (f.group && store.checksEvenings) "Only if nobody has written by ${clock(store.eveningHour, store.eveningMinute)}" else "") { switch(id, it); reload() })
-            if (store.loggedIn && !StreakService.running) addFull(line(R.drawable.i_paper_plane_tilt, "Send to ${f.label} now", arrow = false) { s.dismiss(); StreakService.start(this@MainActivity, only = listOf(id)); show(HOME) })
+            if (store.loggedIn && !StreakService.busy) addFull(line(R.drawable.i_paper_plane_tilt, "Send to ${f.label} now", arrow = false) { s.dismiss(); StreakService.start(this@MainActivity, only = listOf(id)); show(HOME) })
             addFull(line(R.drawable.i_pencil_simple, "Change the name") { nameSheet(f) })
             addFull(line(R.drawable.i_trash, "Remove", arrow = false, danger = true) {
                 ask("Remove ${f.label}?", "They will not get messages from me any more.", "Remove", danger = true) {
@@ -839,6 +855,9 @@ class MainActivity : Activity() {
 
     companion object {
         const val INSTALL_RESULT = "com.fen.loid.INSTALL_RESULT"
+        private const val LOOK_EVERY = 15 * 60_000L
+        /** When the app last looked by itself, so that a look that fails is not repeated each time the app is opened. */
+        private var looked = 0L
         private const val HOME = 0
         private const val FRIENDS = 1
         private const val IMPORT = 1

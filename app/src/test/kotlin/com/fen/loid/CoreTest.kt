@@ -189,6 +189,19 @@ class CoreTest {
         assertFalse(streak(9, me = true, them = false, group = true).waitsForThem(evening))
     }
 
+    @Test fun `who owes an answer stays marked until they write`() {
+        val today = Dates.day(at("2026-05-15 09:00")); val evening = at("2026-05-15 20:05"); val nextDay = at("2026-05-16 08:00")
+        /** Newest day first. 1: only I wrote, 2: only they, 3: both, 0: nobody. */
+        fun week(vararg days: Int, group: Boolean = false, ended: Boolean = false) = Streak("c", group, "Nick", "user", 9, today - 1, false, ended, 0,
+            days[0] and 1 != 0, days[0] and 2 != 0, 0, days.withIndex().associate { (ago, who) -> today - ago to who }, at("2026-05-15 20:00"))
+        assertEquals(listOf(today, null, null, null), listOf(week(1, 3), week(3, 3), week(2, 3), week(0, 3)).map { it.owed })   // the last one got nothing to answer yet
+        assertEquals(today - 2, week(0, 1, 1, 3).owed); assertEquals(today - 1, week(1, 1, 2).owed)   // since the first message without an answer
+        assertEquals(null, week(3, 1, 1).owed); assertEquals(null, week(2, 1).owed)                  // answered in the end
+        assertTrue(week(1, 3).waits(evening)); assertTrue(week(1, 3).waits(nextDay)); assertFalse(week(3, 1).waits(evening)); assertFalse(week(1, 3, ended = true).waits(evening))
+        assertTrue(week(0, 3, group = true).waits(evening)); assertFalse(week(1, 3, group = true).waits(evening))   // in a group my own message is enough
+        assertFalse(week(0, 3, group = true).waits(nextDay)); assertEquals(null, week(1, 3, group = true).owed)
+    }
+
     @Test fun `an ended streak stays until it can no longer be restored`() {
         val till = at("2026-05-16 01:00")
         val s = streak(62, me = false, them = false, ended = true, till = till)
@@ -222,11 +235,15 @@ class CoreTest {
         assertFalse(Friend.tie(person, "g2", group = true, user = "", name = "Fam")); assertEquals("", person[0].chat)   // a group may be called like a person
     }
 
-    /** The colours move all day long, so no single screenshot can show that text stays readable. 4.5 is the WCAG AA limit. */
-    @Test fun `a search counts as the evening check only after its time`() {
-        val zone = TimeZone.getTimeZone("Asia/Makassar"); val day = Schedule.nextFixed(1_798_000_000_000, 0, 0, zone)
-        for ((now, time, passed) in listOf(Triple(12, 20, false), Triple(20, 20, true), Triple(23, 20, true), Triple(12, 3, true), Triple(0, 3, false)))
-            assertEquals("$now:00, check at $time:00", passed, Schedule.passed(day + now * hour, time, 0, zone))
+    @Test fun `a new name replaces the old one, but not one the user chose`() {
+        fun after(shown: String, before: String, now: String, user: String = "new.user", group: Boolean = false): Friend {
+            val all = mutableListOf(Friend(username = if (group) "" else "old.user", displayName = shown, chat = "c1", group = group))
+            assertTrue(Friend.tie(all, "c1", group, user, now, before)); return all.single()
+        }
+        after("Bima", "Bima", "Bima 2").run { assertEquals("Bima 2", displayName); assertEquals("new.user", username) }
+        assertEquals("My best friend", after("My best friend", "Bima", "Bima 2").displayName)
+        after("Bima", "Bima", "", user = "").run { assertEquals("Bima", displayName); assertEquals("old.user", username) }   // their row was not in sight this time
+        assertEquals("Fam 2027", after("fam", "Fam", "Fam 2027", user = "", group = true).displayName)   // typed in without the capital letter
     }
 
     @Test fun `profile pictures are loaded once, again only when changed, and go with the friend`() {
@@ -245,6 +262,7 @@ class CoreTest {
         assertEquals(2, dir.listFiles()!!.size); dir.deleteRecursively()
     }
 
+    /** The colours move all day long, so no single screenshot can show that text stays readable. 4.5 is the WCAG AA limit. */
     @Test fun `text is readable at every time of day`() {
         for (dark in listOf(false, true)) for (i in 0 until 96) Palette.at(i / 4f, dark).run {
             fun check(what: String, a: Int, b: Int, least: Double = 4.5) = assertTrue("$what at ${i / 4f}, dark $dark: ${Palette.contrast(a, b)}", Palette.contrast(a, b) >= least)

@@ -1,8 +1,8 @@
 // Drives tiktok.com/messages. Injected once per run; one shared pass over the chat list serves every target.
 // job:  { targets: [{ key, chat, name, group, message, ifQuiet }], known: { chatId: username }, paceMs, dryRun, scan, bare }
 //       ifQuiet: only send when nobody has written in that group today. scan: { chatId: { n, day } }, the last known streaks
-//       bare: IDs of friends' chats the app has no picture for
-// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'faces' | 'done', ... }
+//       bare: IDs of friends' chats the app has no picture for. groups: [{ key, name }], switched off and never found so far
+// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'faces' | 'group' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
@@ -95,9 +95,13 @@ window.feenerRun = async function (job, post) {
     });
     log('No usernames in the list. Beside a name: ' + ([...fields].filter(Boolean).join(' | ') || 'nothing'));
   };
-  // Chat ID -> address of the profile picture, and when its row first had a name. The picture often comes a moment later.
-  const faces = {}, titled = {};
-  const see = (row) => { const id = idOf(row), img = $('img', row); titled[id] = titled[id] || Date.now(); faces[id] = img && img.getAttribute('src') || faces[id] || ''; };
+  // Chat ID -> name, username and address of the profile picture, and when its row first had a name. The other two often come a moment later.
+  const names = new Map(), users = new Map(), faces = {}, titled = {};
+  const see = (row) => {
+    const id = idOf(row), img = $('img', row);
+    titled[id] = titled[id] || Date.now(); names.set(id, titleOf(row)); faces[id] = img && img.getAttribute('src') || faces[id] || '';
+    if (!users.get(id)) users.set(id, userOf(row));
+  };
   let listEl = null;
   const scroller = () => {
     if (listEl && listEl.isConnected) return listEl;
@@ -342,9 +346,9 @@ window.feenerRun = async function (job, post) {
       if (base || news || (groupChat(c) ? recent.length : new Set(recent.map(isMine)).size > 1)) picked.push(c);
     });
     // Only rows on screen have a nickname and a picture, but chats with a streak are recent and so at the top of the list.
-    // For the streaks it knows, the app has the name already.
-    const names = new Map(), users = new Map(), unknown = picked.filter((c) => !groupChat(c) && !job.scan[c.id]);
-    const collect = () => rows().filter(titleOf).forEach((r) => { see(r); if (!users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } });
+    // For the streaks it knows, the app has the name already, and gets the current one when the row happens to be there.
+    const unknown = picked.filter((c) => !groupChat(c) && !job.scan[c.id]);
+    const collect = () => rows().filter(titleOf).forEach(see);
     const search = async (found) => {
       const all = () => { collect(); return found(); };
       await toTop();
@@ -363,6 +367,8 @@ window.feenerRun = async function (job, post) {
         if (!job.scan[c.id] && !r.ended && r.n === null && r.run < 3 || r.group && !job.scan[c.id] && r.run < 3 && r.n < 3) return;
         if (!job.scan[c.id]) await titles;
         shown.push(c.id);
+        const user = users.get(c.id);
+        if (user && known[c.id] !== user) { known[c.id] = user; post({ t: 'learn', id: c.id, user }); }
         post({ t: 'streak', name: (groupChat(c) ? c.coreInfo && c.coreInfo.name : names.get(c.id)) || '', user: users.get(c.id) || known[c.id] || '', ...r });
       } catch (e) { log('Could not read one chat: ' + e.message); }
     });
@@ -377,6 +383,18 @@ window.feenerRun = async function (job, post) {
     }
     const me = $('[data-e2e="nav-profile"] img');
     post({ t: 'faces', urls: { ...faces, me: me && me.getAttribute('src') || '' } });
+  };
+
+  // A group is known by its name only until its chat has been found. For those that are switched off nobody looks, so an old
+  // name would stay on the user's list for good. All groups together tell whether one still has it. id: '' if none does.
+  const oldNames = async () => {
+    const core = service('coreInstance'), all = () => allChats().filter(groupChat), nameOf = (c) => norm(c.coreInfo && c.coreInfo.name);
+    for (let i = 0; core && i < 12 && !(await until(() => core.isInitLoadDone === true, 5000)); i++) post({ t: 'alive' });
+    if (!core || core.isInitLoadDone !== true || !all().length || !all().every(nameOf)) return;   // without all names nobody can say that one is gone
+    for (const g of job.groups) {
+      const same = all().filter((c) => nameOf(c) === norm(g.name));
+      if (same.length < 2) post({ t: 'group', key: g.key, id: same.length ? same[0].id : '' });
+    }
   };
 
   // A group streak only needs somebody to write, so a group that is already active today is left alone.
@@ -512,5 +530,6 @@ window.feenerRun = async function (job, post) {
   for (const t of pending.values()) post({ t: 'result', key: t.key, status: 'notfound', error: 'User not found in chat list' });
   log('Opened ' + opened + ' chats');
   if (job.scan) await scan().catch((e) => log('Could not read the streaks: ' + e.message));   // never spoils a finished run
+  if (job.groups && job.groups.length) await oldNames().catch((e) => log('Could not look at the groups: ' + e.message));
   post({ t: 'done', opened });
 };
