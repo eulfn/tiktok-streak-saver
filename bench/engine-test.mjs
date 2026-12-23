@@ -15,9 +15,10 @@ const oldPath = join(here, 'legacy_automation.js');
 const work = mkdtempSync(join(tmpdir(), 'feener-'));
 
 const newDriver = (job) => `${engine}
-;(() => { const out = { results: {}, learned: {}, logs: [] }, t0 = performance.now();
+;(() => { const out = { results: {}, learned: {}, logs: [], gap: 0 }, t0 = performance.now(); let last = t0;
   const done = () => { out.ms = Math.round(performance.now() - t0); out.opened = mock.opened.length; out.sent = mock.sent; report(out); };
   feenerRun(${JSON.stringify(job)}, (m) => {
+    out.gap = Math.max(out.gap, performance.now() - last); last = performance.now();
     if (m.t === 'result') out.results[m.key] = m.status + (m.error ? ': ' + m.error : '');
     if (m.t === 'learn') out.learned[m.id] = m.user;
     if (m.t === 'renamed') out.renamed = m;
@@ -129,6 +130,19 @@ const tests = {
   async 'without page data the text-based checks still work'() {
     const r = await run(newDriver, 'chats=40&plain&fail=user_4', job([dm(4), dm(35), grp(19)]));
     assert.match(r.results.user_4, /rejected/); assert.deepEqual(r.sent.map((s) => s.to).sort(), ['Group 19', 'user_35']);
+  },
+  async 'chats that load late, above the current position, are found'() {
+    const targets = [dm(0), dm(2), dm(35), dm(58), grp(19)];
+    const [daily, first] = await Promise.all([run(newDriver, 'chats=60&grow=1000&names=1500', job(targets, { known: learnedFor(60) })), run(newDriver, 'chats=60&grow=1000&names=1500', job(targets))]);
+    assert.equal(daily.sent.length, 5); assert.equal(daily.opened, 5); assert.equal(first.sent.length, 5);
+  },
+  async 'a list shorter than the screen works'() {
+    const r = await run(newDriver, 'chats=4', job([dm(1), { ...dm(0), key: 'ghost', name: 'ghost' }], { known: { ...learnedFor(4), 'x': 'ghost' } }));
+    assert.equal(r.results.user_1, 'sent'); assert.match(r.results.ghost, /^notfound/);
+  },
+  async 'the app hears from the engine during a long search'() {
+    const r = await run(newDriver, 'chats=350&grow=1500&names=1500', job([dm(348), { ...dm(0), key: 'ghost', name: 'ghost' }], { known: { ...learnedFor(350), 'x': 'ghost' } }));
+    assert.equal(r.results.user_348, 'sent'); assert.match(r.results.ghost, /^notfound/); assert.ok(r.gap < 30000, r.gap + ' ms without a word');
   },
   async 'page that never loads ends with an error'() {
     const r = await run(newDriver, 'chats=20&silent', job([dm(4)]));

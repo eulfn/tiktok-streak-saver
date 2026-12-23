@@ -6,7 +6,8 @@
   It copies the behaviours that matter: a virtualised list that recycles rows, rows without
   usernames, a header that updates late, and chats that jump to the top after a send.
   Names, conversation IDs and React state follow the live page as seen on 2026-12-22. ?plain leaves out the
-  IDs and React state, to test the fallbacks.
+  IDs and React state, to test the fallbacks. ?grow=ms loads the list in steps, some chats above ones already
+  shown, and ?names=ms makes each chat appear before its name does; the live page did this on 2026-12-23.
 -->
 <style>
   #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
@@ -35,6 +36,17 @@
   // Decoy: a DM whose last message mentions a group by name must never be picked for that group.
   if (q.has('decoy')) chats[+q.get('decoy')].preview = 'see you in Group 9 later';
   if (q.has('dup')) q.get('dup').split(',').forEach(function (i) { chats[+i].title = 'Same name'; });
+  // Arrival order under ?grow: five scattered chats first, then the rest from the top, ten at a time.
+  chats.forEach(function (c, i) { c.rank = i; c.named = !q.has('names'); });
+  var late = q.has('grow') ? chats.filter(function (c, i) { return i % 5 !== 3 || i > 24; }) : [];
+  chats = chats.filter(function (c) { return late.indexOf(c) < 0; });
+  var name = function (some) { if (q.has('names')) setTimeout(function () { some.forEach(function (c) { c.named = true; }); render(); }, num('names')); };
+  var arrive = function () {
+    var some = late.splice(0, 10);
+    chats = chats.concat(some).sort(function (a, b) { return a.rank - b.rank; });
+    render(); name(some);
+    if (late.length) setTimeout(arrive, num('grow'));
+  };
   var plain = q.has('plain');
   var react = function (el, state) { if (!plain) el.__reactFiber$mock = { memoizedState: { memoizedState: { current: state }, next: null }, return: null }; };
   var failFor = q.get('fail');           // this user's messages end in a failed state
@@ -56,7 +68,7 @@
       if (!plain) row.setAttribute('data-conv-id', chat.conv.id);
       react(row, chat.conv);
       row.innerHTML = '<img><p class="PInfoNickname"></p><p class="PInfoExtractTime"></p>';
-      row.children[1].textContent = chat.title;
+      row.children[1].textContent = chat.named ? chat.title : '';
       row.children[2].textContent = chat.preview;
       row.addEventListener('click', function () { open(chat); });
       list.appendChild(row);
@@ -72,7 +84,7 @@
   function renderPanel(chat) {
     panel.innerHTML = '<div data-e2e="chat-header" class="DivChatHeader"></div><div id="msgs"></div>' +
       '<div class="DraftEditor-root"><div class="DraftEditor-editorContainer"><div contenteditable="true" role="textbox"></div></div></div>' +
-      '<button data-e2e="message-send">Send</button>';
+      '<div><svg data-e2e="message-send"></svg></div>';   // an SVG on the live page too: it has no click()
     var header = panel.firstChild;
     if (chat.group) header.textContent = chat.title;
     else { header.innerHTML = '<a><p></p></a>'; header.firstChild.setAttribute('href', '/@' + chat.user); header.firstChild.firstChild.textContent = chat.title; }
@@ -80,7 +92,7 @@
     react(header, chat.conv);
     react(panel.querySelector('[contenteditable]'), chat.conv);
     chat.msgs.forEach(bubble);
-    panel.querySelector('button').addEventListener('click', function () { send(chat); });
+    panel.querySelector('svg').addEventListener('click', function () { send(chat); });
   }
 
   function bubble(m) {
@@ -105,6 +117,7 @@
       if (m.failed) return;
       mock.sent.push({ id: chat.id, to: chat.user || chat.title, text: text });
       chat.preview = text;
+      chat.rank = -mock.sent.length;
       chats.splice(chats.indexOf(chat), 1);
       chats.unshift(chat);
       render();
@@ -118,6 +131,6 @@
   Object.defineProperty(list, 'scrollTop', { get: function () { return top.get.call(list); }, set: function (v) { top.set.call(list, v); soon(); } });
   var into = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = function (o) { into.call(this, o); soon(); };
-  setTimeout(render, num('load', 1500));
+  setTimeout(function () { render(); name(chats); if (late.length) setTimeout(arrive, num('grow')); }, num('load', 1500));
 })();
 </script>

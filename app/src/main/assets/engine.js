@@ -1,6 +1,6 @@
 // Drives tiktok.com/messages. Injected once per run; one shared pass over the chat list serves every target.
 // job:  { targets: [{ key, name, group, message }], known: { chatId: username }, paceMs, dryRun }
-// post: receives { t: 'log' | 'learn' | 'renamed' | 'sending' | 'result' | 'done', ... }
+// post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'sending' | 'result' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
@@ -56,9 +56,9 @@ window.feenerRun = async function (job, post) {
   let listEl = null;
   const scroller = () => {
     if (listEl && listEl.isConnected) return listEl;
-    const up = [];
-    for (let el = rows()[0]; el && el !== document.body; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 10) up.push(el);
-    return listEl = up.find((el) => /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) || up[0] || null;
+    for (let el = rows()[0]; el && el !== document.body; el = el.parentElement)
+      if (el.scrollHeight > el.clientHeight + 10 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) return listEl = el;
+    return null;   // the list is still shorter than the screen
   };
   const atEnd = () => { const l = scroller(); return !l || l.scrollTop + l.clientHeight >= l.scrollHeight - 2; };
   // True when rendered rows cover the visible part of the list, i.e. it has caught up with the last scroll.
@@ -72,9 +72,18 @@ window.feenerRun = async function (job, post) {
   const toTop = async () => { const l = scroller(); if (l && l.scrollTop) { l.scrollTop = 0; await until(settled, 5000); } };
   // Scrolls only as far as the last rendered row: however slow the page is, no chat can be skipped.
   const next = async (found) => {
+    post({ t: 'alive' });   // a long search is not a dead page
     const last = rows().at(-1);
     if (last) last.scrollIntoView({ block: 'start', behavior: 'instant' });
-    return until(() => settled() && found(), atEnd() ? 1500 : 5000);
+    return until(() => settled() && (found() || !atEnd()), atEnd() ? 1500 : 5000);
+  };
+  // TikTok adds the chat list in steps for up to a minute, some chats above ones already shown and some before
+  // their name. So the list counts as complete only after 5 s without growth, or 20 s if names are still missing.
+  let size = 0, grew = Date.now(), nameless = false;
+  const loading = () => {
+    const l = scroller(), now = l ? l.scrollHeight : rows().length;
+    if (now !== size) { size = now; grew = Date.now(); }
+    return Date.now() - grew < (nameless ? 20000 : 5000);
   };
   const userIn = (el) => {
     const name = $(USERNAME);
@@ -155,10 +164,14 @@ window.feenerRun = async function (job, post) {
     const before = new Set(mine(target.message).map(nameOf));
     const added = () => mine(target.message).find((b) => !before.has(nameOf(b)));
     post({ t: 'sending', key: target.key });   // lets the app know not to retry if the page dies now
-    button.click();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));   // an SVG has no click()
     // Past this point the message may be out, so nothing below may lead to a resend.
     const bubble = await until(added, 8000);
-    if (!bubble) return ['unconfirmed', 'TikTok did not confirm the message'];
+    if (!bubble) {
+      // TikTok empties the box when it accepts a message, so text still in the open chat's box was never sent.
+      if (box.isConnected && stillOpen() && squash(box.textContent) === squash(target.message)) { clear(box); return ['error', 'TikTok ignored the send button']; }
+      return ['unconfirmed', 'TikTok did not confirm the message'];
+    }
     await until(() => /sent|failed/.test(stateOf(added())), messageOf(bubble) ? 10000 : 700);
     const state = stateOf(added());
     if (state === 'failed') return ['error', 'TikTok rejected the message'];
@@ -184,7 +197,13 @@ window.feenerRun = async function (job, post) {
     const chat = await openRow(row, id, title, isGroup(row));
     log('Opened chat ' + ++opened + ' in ' + (Date.now() - t0) + ' ms');
     done.add(id);
-    if (!chat) { log('Chat did not open in time'); return; }
+    if (!chat) {
+      log('Chat did not open in time');
+      // Not the same as "not found", which turns a friend off after three runs.
+      const t = pick || target((t) => t.group ? isGroup(row) !== false && norm(t.name) === norm(title) : permanent && known[id] === norm(t.name));
+      if (t) { pending.delete(t.key); post({ t: 'result', key: t.key, status: 'error', error: 'Chat did not open' }); }
+      return;
+    }
     // A known chat ID is proof of who this is, even if the friend has changed their username since.
     let t = pick || (chat.group ? target((t) => t.group && norm(t.name) === norm(title))
       : target((t) => !t.group && permanent && known[id] === norm(t.name)) || target((t) => !t.group && norm(t.name) === chat.user));
@@ -203,29 +222,39 @@ window.feenerRun = async function (job, post) {
     post({ t: 'result', key: t.key, status, error });
   };
 
-  // Walks the list once from the top, opening only rows that want(id, title, group, position) accepts.
-  const walk = async (want) => {
-    await toTop();
+  // Goes through the list from the top, opening only rows that want(id, title, group, position) accepts.
+  // Repeats while the list is still loading and needed() says it could still hold someone.
+  const walk = async (needed, want) => {
     const passed = new Map();
-    const unseen = () => rows().find((r) => !passed.has(idOf(r)));
-    while (pending.size) {
-      const row = unseen();
-      if (!row) { if (await next(unseen)) continue; break; }
-      const id = idOf(row), title = titleOf(row), group = isGroup(row);
-      passed.set(id, { title, group });
-      if (title && !done.has(id) && want(id, title, group, passed.size)) await handle(row);
+    const unseen = () => rows().find((r) => titleOf(r) && !passed.has(idOf(r)));
+    for (;;) {
+      await toTop();
+      nameless = false;
+      while (pending.size) {
+        const row = unseen();
+        if (row) {
+          const id = idOf(row), title = titleOf(row), group = isGroup(row);
+          passed.set(id, { title, group });
+          if (!done.has(id) && want(id, title, group, passed.size)) await handle(row);
+          continue;
+        }
+        nameless = nameless || rows().some((r) => !titleOf(r));
+        if (!(await next(unseen))) break;
+      }
+      if (!needed() || !loading()) return passed;
+      await sleep(500);
     }
-    return passed;
   };
   const dmPending = () => target((t) => !t.group);
 
   // 1: chats already known to belong to a target. 2: chats never identified.
-  const all = await walk((id, title, group) => group !== false && target((t) => t.group && norm(t.name) === norm(title)) ||
+  const identified = new Set(Object.values(known));
+  const all = await walk(() => target((t) => t.group || identified.has(norm(t.name))), (id, title, group) => group !== false && target((t) => t.group && norm(t.name) === norm(title)) ||
     group !== true && target((t) => !t.group && norm(t.name) === known[id]));
-  if (dmPending()) await walk((id, title, group) => group !== true && !(id in known));
+  if (dmPending()) await walk(dmPending, (id, title, group) => group !== true && !(id in known));
   // 3: a target may be a known chat under a new username. shortcut: checks only the 40 most recent chats, because
   // a friend who is gone for good would otherwise make every run open hundreds.
-  if (dmPending()) await walk((id, title, group, position) => group !== true && position <= 40);
+  if (dmPending()) await walk(dmPending, (id, title, group, position) => group !== true && position <= 40);
 
   // Older versions accepted part of a group's name. Honour that only when it is unambiguous.
   for (const t of [...pending.values()].filter((t) => t.group)) {
@@ -236,7 +265,7 @@ window.feenerRun = async function (job, post) {
     } else if (hits.length === 1) {
       const row = () => rows().find((r) => idOf(r) === hits[0][0]);
       await toTop();
-      while (!row() && !atEnd()) if (!(await next(() => true))) break;
+      while (!row() && await next(row));
       if (row()) await handle(row(), t);
     }
   }
