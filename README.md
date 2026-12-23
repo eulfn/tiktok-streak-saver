@@ -2,11 +2,16 @@
 
 Feener is an Android app that messages your TikTok friends once a day, in the background, to keep your streaks alive.
 
+![The home screen at noon, the friends list in the evening and the home screen at night. The colours follow the time of day.](docs/imgs/screens.webp)
+
 It is a fork of [TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) by Jon2G. Version 5 is a complete rewrite in Kotlin.
 
 ## Install
 
 You need Android 7.0 or newer and a TikTok account.
+
+> [!NOTE]
+> Version 5, described here, is not released yet. The latest release is still 4.1.0, the old app, and it has [known issues](https://github.com/eulfn/tiktok-streak-saver/issues/1).
 
 1. Download the APK from the [latest release](https://github.com/eulfn/tiktok-streak-saver/releases/latest).
 2. Allow installs from unknown sources, then open the APK.
@@ -75,6 +80,8 @@ CHROME=chromium node bench/engine-test.mjs           # the engine against a mock
 CHROME=chromium node bench/engine-test.mjs --bench   # old and new engine side by side
 ```
 
+Without a signing key in `feener.keystore` the release APK is unsigned and will not install. To try the app, build `:app:assembleDebug` instead. That one installs, but not over a released version.
+
 `assembleBench` builds **Feener Bench**, which installs next to the real app and never presses send. `bench/run.sh` measures it on a connected phone.
 
 | Path | What it holds |
@@ -86,7 +93,7 @@ CHROME=chromium node bench/engine-test.mjs --bench   # old and new engine side b
 | `app/src/main/kotlin/com/fen/loid/MainActivity.kt` | All screens except login |
 | `app/src/main/kotlin/com/fen/loid/Streak.kt` | One streak, and who still has to write today |
 | `app/src/main/kotlin/com/fen/loid/Theme.kt`, `Scene.kt`, `Flame.kt` | The colours by the clock, the moving picture and the little flame |
-| `.github/workflows/android-release.yml` | Tests every push, publishes only `v*` tags |
+| `.github/workflows/android-release.yml` | Tests every push to `main`, publishes only `v*` tags |
 
 ## Credits
 
