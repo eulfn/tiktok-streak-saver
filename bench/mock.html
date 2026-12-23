@@ -57,7 +57,8 @@
   };
   // Streaks. history(i, text): one word per day, newest first. b both wrote (B: they wrote six times after me), m only me (M: three times), t only they, - nobody, xN repeats.
   // A note goes after a colon: b:goal/100. Like the live page: 5 messages at first, 20 more per request.
-  var ME = '111', now = Date.now(), noon = function (day) { var d = new Date(now); d.setHours(12, 0, 0, 0); return Math.min(now - 5000, +d - day * 864e5); };
+  var ME = '1',   // so a chat's ID 0:1:35 holds both accounts, as on TikTok
+     now = Date.now(), noon = function (day) { var d = new Date(now); d.setHours(12, 0, 0, 0); return Math.min(now - 5000, +d - day * 864e5); };
   var api = {
     conversationManager: { conversations: { toArray: function () { return chats.map(function (c) { return c.conv.instance; }).filter(Boolean); } } },
     messageManager: { getList: function (id) { var c = chats.find(function (c) { return c.conv.id === id; }); return { toArray: function () { return c.all.slice(0, c.loaded).reverse(); } }; } },
@@ -119,7 +120,8 @@
       var without = nobody ? '' : q.get('nousers');   // null: nobody, '': everybody
       var user = { id: String(who.id), nickname: who.title };
       if (without !== '' && without !== String(chat.id)) user.uniqueId = who.user;
-      if (chat.named && !chat.group) react(row.children[1], who.id % 2 ? { value: user } : user);   // the page has both forms
+      var own = chat.conv.instance ? { id: ME, uniqueId: 'myself', nickname: 'Me' } : null;   // must not be taken for the friend
+      if (chat.named && !chat.group) react(row.children[1], who.id % 2 ? [own, [user]] : user);   // near or further away, depending on the version
       row.addEventListener('click', function () { open(chat); });
       list.appendChild(row);
     })(chats[i], i);

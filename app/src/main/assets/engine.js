@@ -33,12 +33,11 @@ window.feenerRun = async function (job, post) {
   const fiber = (el) => { const k = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')); return k ? el[k] : null; };
   const model = (el, has, levels) => {
     for (let f = fiber(el), i = 0; f && i < levels; f = f.return, i++)
-      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next) {
-        const state = h.memoizedState, ref = state && state.current;
-        for (const v of [state, ref, ref && ref.value]) if (v && typeof v === 'object' && has(v)) return v;
-      }
+      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next)
+        for (const v of [h.memoizedState, h.memoizedState && h.memoizedState.current]) if (v && typeof v === 'object' && has(v)) return v;
     return null;
   };
+  const selfIn = (c) => String(c.ctx && c.ctx.option && c.ctx.option.userId);   // the user's own account number
   const chatOf = (el) => model(el, (v) => 'isGroupChat' in v && 'id' in v, 25);
   const messageOf = (el) => model(el, (v) => 'flightStatus' in v && 'clientId' in v, 6);
 
@@ -56,31 +55,44 @@ window.feenerRun = async function (job, post) {
   // The conversation ID holds both accounts' permanent user IDs, so it survives nickname and username changes.
   const idOf = (row) => row.dataset.convId || titleOf(row);
   const isGroup = (row) => { const c = chatOf(row); return c ? !!c.isGroupChat : null; };   // null: unknown
+  // Goes through what the page keeps beside a name, near things first, because the place differs between versions of the page.
+  const beside = (row, has) => {
+    for (const reach of [1, 3]) {
+      const seen = new Set();
+      const look = (v, depth) => {
+        if (!v || typeof v !== 'object' || v instanceof Node || seen.has(v) || seen.size > 5000) return null;
+        seen.add(v);
+        try {
+          if (has(v)) return v;
+          if (depth) for (const x of Object.values(v)) { const hit = look(x, depth - 1); if (hit) return hit; }
+        } catch { }   // some objects refuse to be read
+        return null;
+      };
+      for (let f = fiber($(TITLE, row)), i = 0; f && i < 12; f = f.return, i++) {
+        let hit = look(f.memoizedProps, reach);
+        for (let h = f.memoizedState; !hit && h && typeof h === 'object' && 'next' in h; h = h.next) hit = look(h.memoizedState, reach);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
   // The username behind a chat, from TikTok's own list, so that no chat has to be opened to find out. The account number
-  // beside it must be part of the chat's ID. '' when the page does not say.
+  // beside it must be the other one in the chat's ID, not the user's own. '' when the page does not say.
   const userOf = (row) => {
-    const ids = (row.dataset.convId || '').split(':'), u = model($(TITLE, row), (v) => typeof v.uniqueId === 'string' && ids.includes(String(v.id)), 25);
+    const c = chatOf(row), self = c && c.instance ? selfIn(c.instance) : '', ids = (row.dataset.convId || '').split(':').filter((id) => id !== self);
+    const u = c && !c.isGroupChat && beside(row, (v) => typeof v.uniqueId === 'string' && ids.includes(String(v.id)));
     return u ? u.uniqueId.toLowerCase() : '';
   };
-  // The first usernames come a moment after the names. If none come, TikTok keeps them somewhere else, and the report
-  // lists which fields there are beside a name, never what is in them.
+  // The first usernames come a moment after the names. If none come, the report lists which fields there are beside a name
+  // (? for an empty one), never what is in them.
   const usernames = async () => {
     const people = () => rows().filter((r) => isGroup(r) === false && titleOf(r));
     if (await until(() => people().every(userOf), 3000) || people().some(userOf)) return;
-    const row = people()[0], name = titleOf(row), fields = new Set(), seen = new Set();
-    const look = (v, depth) => {
-      if (!v || typeof v !== 'object' || v instanceof Node || seen.has(v) || seen.size > 5000) return;
-      seen.add(v);
-      let values = [];
-      try { values = Object.values(v); } catch { }   // some objects refuse to be read, and a note is not worth a failed run
-      if (values.includes(name)) fields.add(Object.keys(v).filter((k) => /^[a-z]\w*$/i.test(k)).join(' '));   // no account numbers
-      if (depth) values.forEach((x) => look(x, depth - 1));
-    };
-    for (let f = fiber($(TITLE, row)), i = 0; f && i < 12; f = f.return, i++) {
-      look(f.memoizedProps, 3);
-      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next) look(h.memoizedState, 3);
-    }
-    log('No usernames in the list. Beside a name: ' + ([...fields].join(' | ') || 'nothing'));
+    const row = people()[0], fields = new Set();
+    beside(row, (v) => {
+      if (Object.values(v).includes(titleOf(row))) fields.add(Object.keys(v).filter((k) => /^[a-z]\w*$/i.test(k)).map((k) => k + (v[k] ? '' : '?')).join(' '));   // no account numbers
+    });
+    log('No usernames in the list. Beside a name: ' + ([...fields].filter(Boolean).join(' | ') || 'nothing'));
   };
   let listEl = null;
   const scroller = () => {
@@ -222,7 +234,7 @@ window.feenerRun = async function (job, post) {
   const messages = (c) => { const l = service('messageManager').getList(c.id); return [...(l && l.toArray ? l.toArray() : l || [])].sort((a, b) => b.createdAt - a.createdAt); };
   const groupChat = (c) => c.type === 2;
   const isNote = (m) => m.type === 1;
-  const mineIn = (c) => { const me = String(c.ctx && c.ctx.option && c.ctx.option.userId); return (m) => String(m.sender) === me; };
+  const mineIn = (c) => { const me = selfIn(c); return (m) => String(m.sender) === me; };
 
   // The newest note that settles the count: { day, kind: 'goal' | 'back' | 'end', n, till }. Newest first in, null if none.
   const verdict = (list) => {
