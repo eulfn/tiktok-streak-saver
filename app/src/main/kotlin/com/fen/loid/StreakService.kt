@@ -348,8 +348,8 @@ class StreakService : Service() {
     }
 
     private fun close(text: String) {
-        // Kept on disk so a run that happened overnight can still be looked at.
-        runCatching { logFile(this).writeText(lines.joinToString("\n")) }
+        // Kept on disk so a run that happened overnight can still be looked at, also after the app has taken a look by itself.
+        if (!quiet) runCatching { logFile(this).writeText(lines.joinToString("\n")) }
         running = false
         queue = emptyList()
         changed()
