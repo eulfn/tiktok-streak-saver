@@ -214,6 +214,11 @@ const tests = {
     assert.equal(r.streaks['Nick 0'].user, mode ? '' : 'user_0');   // so the app sees that this is someone already on the list
     assert.deepEqual([r.streaks['Nick 2'].me, r.streaks['Nick 2'].them, r.streaks['Nick 3'].me, r.streaks['Nick 3'].them], [true, false, false, true]);
   },
+  async 'a streak comes with the username, even when TikTok loads that later than the name'() {
+    const r = await run(newDriver, 'chats=30&users=1500&streaks=' + encodeURIComponent('0=b bx11 b:goal/100 bx3'), job([], { scan: {} }));
+    assert.equal(r.streaks['Nick 0'].user, mode ? '' : 'user_0'); assert.ok(r.ms < 8000, r.ms + ' ms');
+    assert.deepEqual(r.logs.filter((l) => l.startsWith('No usernames')), mode ? ['No usernames in the list. Beside a name: id nickname'] : []);
+  },
   async 'a day on which only one person wrote does not count'() {
     const r = await scan({ 0: 'b bx3 m bx2 b:goal/100' });
     assert.equal(brief(r)['Nick 0'], '105 +1');

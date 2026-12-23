@@ -33,8 +33,10 @@ window.feenerRun = async function (job, post) {
   const fiber = (el) => { const k = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')); return k ? el[k] : null; };
   const model = (el, has, levels) => {
     for (let f = fiber(el), i = 0; f && i < levels; f = f.return, i++)
-      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next)
-        for (const v of [h.memoizedState, h.memoizedState && h.memoizedState.current]) if (v && typeof v === 'object' && has(v)) return v;
+      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next) {
+        const state = h.memoizedState, ref = state && state.current;
+        for (const v of [state, ref, ref && ref.value]) if (v && typeof v === 'object' && has(v)) return v;
+      }
     return null;
   };
   const chatOf = (el) => model(el, (v) => 'isGroupChat' in v && 'id' in v, 25);
@@ -59,6 +61,26 @@ window.feenerRun = async function (job, post) {
   const userOf = (row) => {
     const ids = (row.dataset.convId || '').split(':'), u = model($(TITLE, row), (v) => typeof v.uniqueId === 'string' && ids.includes(String(v.id)), 25);
     return u ? u.uniqueId.toLowerCase() : '';
+  };
+  // The first usernames come a moment after the names. If none come, TikTok keeps them somewhere else, and the report
+  // lists which fields there are beside a name, never what is in them.
+  const usernames = async () => {
+    const people = () => rows().filter((r) => isGroup(r) === false && titleOf(r));
+    if (await until(() => people().every(userOf), 3000) || people().some(userOf)) return;
+    const row = people()[0], name = titleOf(row), fields = new Set(), seen = new Set();
+    const look = (v, depth) => {
+      if (!v || typeof v !== 'object' || v instanceof Node || seen.has(v) || seen.size > 5000) return;
+      seen.add(v);
+      let values = [];
+      try { values = Object.values(v); } catch { }   // some objects refuse to be read, and a note is not worth a failed run
+      if (values.includes(name)) fields.add(Object.keys(v).filter((k) => /^[a-z]\w*$/i.test(k)).join(' '));   // no account numbers
+      if (depth) values.forEach((x) => look(x, depth - 1));
+    };
+    for (let f = fiber($(TITLE, row)), i = 0; f && i < 12; f = f.return, i++) {
+      look(f.memoizedProps, 3);
+      for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next) look(h.memoizedState, 3);
+    }
+    log('No usernames in the list. Beside a name: ' + ([...fields].join(' | ') || 'nothing'));
   };
   let listEl = null;
   const scroller = () => {
@@ -282,6 +304,7 @@ window.feenerRun = async function (job, post) {
     const names = new Map(), users = new Map();
     const collect = () => { rows().forEach((r) => { if (titleOf(r) && !users.get(idOf(r))) { names.set(idOf(r), titleOf(r)); users.set(idOf(r), userOf(r)); } }); return picked.every((c) => groupChat(c) || names.has(c.id)); };
     await toTop();
+    await usernames();
     for (let i = 1; i < 16 && !(await until(collect, 2500)); i++) i % 5 ? await next(collect) : await toTop();
     let count = 0;
     for (const c of picked.sort((a, b) => groupChat(a) - groupChat(b))) {
@@ -393,9 +416,8 @@ window.feenerRun = async function (job, post) {
 
   await skipActiveGroups();
 
-  // The first usernames come a moment after the names. Worth the wait when somebody can only be found by theirs.
   const learned = new Set(Object.values(known));
-  if (target((t) => !t.group && !t.chat && !learned.has(norm(t.name)))) await until(() => rows().every((r) => isGroup(r) !== false || userOf(r)), 3000);
+  if (target((t) => !t.group && !t.chat && !learned.has(norm(t.name)))) await usernames();   // somebody can only be found by theirs
   // 1: chats that belong to a target: by their ID, or by a username learned earlier or given in the list.
   const all = await walk(() => pending.size, (c) => byChat(c.id) || c.group !== false && target((t) => t.group && norm(t.name) === norm(c.title)) || c.group !== true && (named(known[c.id]) || named(c.user)));
   // Only where the list gives no username, chats have to be opened to find out. 2: those never identified.

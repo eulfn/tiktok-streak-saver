@@ -116,7 +116,9 @@
       row.children[2].textContent = chat.preview;
       var who = q.has('mixed') ? chats[(i + 1) % chats.length] : chat;
       var without = nobody ? '' : q.get('nousers');   // null: nobody, '': everybody
-      if (without !== '' && without !== String(chat.id) && chat.named && !chat.group) react(row.children[1], { id: String(who.id), uniqueId: who.user, nickname: who.title });
+      var user = { id: String(who.id), nickname: who.title };
+      if (without !== '' && without !== String(chat.id)) user.uniqueId = who.user;
+      if (chat.named && !chat.group) react(row.children[1], who.id % 2 ? { value: user } : user);   // the page has both forms
       row.addEventListener('click', function () { open(chat); });
       list.appendChild(row);
     })(chats[i], i);
