@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         else @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN }
         setContentView(root)
-        thread { store.dropBurstData(); Updater.deleteOldDownloads(this) }
+        thread { store.dropBurstData(); Updater.deleteOldDownloads(this); store.friends().forEach { Faces.of(this, it.chat) } }   // decoded before the list needs them
         checkForUpdate(quiet = true)
         if (saved == null && !starting()) askToNotify()
     }

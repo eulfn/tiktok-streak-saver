@@ -141,7 +141,8 @@ class StreakService : Service() {
                     // main thread, because that has then dealt with everybody who was found just before.
                     val chats = FutureTask { if (mine == generation) store.friends().map { it.chat } else null }
                     main.post(chats)
-                    runCatching { chats.get(5, TimeUnit.SECONDS) }.getOrNull()?.let { Faces.update(this@StreakService, it, m.getJSONObject("urls")) }
+                    val new = Faces.update(this@StreakService, runCatching { chats.get(5, TimeUnit.SECONDS) }.getOrNull() ?: return, m.getJSONObject("urls"))
+                    main.post { if (mine == generation && new > 0) log("New pictures: $new") }
                 }
             }, "StreakApp")
             loadUrl(TikTokWeb.MESSAGES)

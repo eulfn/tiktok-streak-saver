@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Profile pictures from TikTok. Their addresses expire after some days, so the pictures themselves are kept, one small file per chat. */
 object Faces {
@@ -29,22 +30,24 @@ object Faces {
         shown[chat]
     }
 
-    /** Brings the pictures of these [chats] up to date. Blocks, for about 20 seconds at most. */
-    fun update(c: Context, chats: List<String>, urls: JSONObject) {
+    /** Brings the pictures of these [chats] up to date and says how many are new. Blocks, for about 20 seconds at most. */
+    fun update(c: Context, chats: List<String>, urls: JSONObject): Int {
         val agent = Store(c).userAgent
-        sync(dir(c), chats + ME, urls::text) { url ->
+        val new = sync(dir(c), chats + ME, urls::text) { url ->
             val bytes = Updater.connect(url, agent).inputStream.use { it.readBytes() }
             BitmapFactory.Options().run { inJustDecodeBounds = true; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this); if (outWidth > 0) bytes else null }
         }
-        synchronized(shown) { shown.clear() }
+        if (new > 0) synchronized(shown) { shown.clear() }
+        return new
     }
 
     /**
      * Loads what is new or was changed, and deletes what belongs to nobody any more. An address differs every time in its host and
      * in all that follows the "?". The part between them stays the same until somebody changes their picture.
      */
-    fun sync(dir: File, chats: List<String>, url: (String) -> String, load: (String) -> ByteArray?) {
+    fun sync(dir: File, chats: List<String>, url: (String) -> String, load: (String) -> ByteArray?): Int {
         dir.mkdirs()
+        val new = AtomicInteger()
         val owners = chats.filter { it.isNotEmpty() }.associateBy(::owner)
         dir.listFiles()?.filter { it.name.substringBefore('.') + "." !in owners }?.forEach { it.delete() }
         val pool = Executors.newFixedThreadPool(4)
@@ -56,11 +59,12 @@ object Faces {
                     val part = File(dir, "part." + file.name)   // cut off halfway, it belongs to nobody and is deleted next time
                     part.writeBytes(load(from) ?: return@runCatching)
                     val old = files(dir, owner)
-                    if (part.renameTo(file)) old.forEach { it.delete() }
+                    if (part.renameTo(file)) { old.forEach { it.delete() }; new.incrementAndGet() }
                 }   // no connection: the old picture stays and the next run tries again
             }
         }
         pool.shutdown(); pool.awaitTermination(20, TimeUnit.SECONDS)
+        return new.get()
     }
 
     /** Decodes at display size; a phone photo at full size would take about 50 MB of memory. */
