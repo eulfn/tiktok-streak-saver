@@ -5,7 +5,8 @@
 // post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'faces' | 'group' | 'done', ... }
 window.feenerRun = async function (job, post) {
   const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
-  const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"]';
+  // Since 2026-12-24 TikTok's classes have no readable names, so there the friend's or group's name in the header stands for it.
+  const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"], [data-e2e="dm-new-chat-nickname"]';
   const USERNAME = '[data-e2e="chat-uniqueid"]';
   const TITLE = '[data-e2e="dm-new-conversation-nickname"], [class*="InfoNickname"], [class*="Nickname"]';
   const COMPOSER = '[class*="DraftEditor-root"] [contenteditable="true"], div[contenteditable="true"][role="textbox"]';
@@ -137,7 +138,7 @@ window.feenerRun = async function (job, post) {
   const userIn = (el) => {
     const name = $(USERNAME);
     if (name) return name.textContent.trim().replace(/^@/, '').toLowerCase();
-    const link = el && $('a[href*="/@"]', el);
+    const link = el && ($('a[href*="/@"]', el) || el.closest('a[href*="/@"]'));
     const m = link && link.getAttribute('href').match(/\/@([^/?#]+)/);
     return m ? decodeURIComponent(m[1]).toLowerCase() : '';
   };

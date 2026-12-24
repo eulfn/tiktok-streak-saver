@@ -144,13 +144,17 @@
   }
 
   function renderPanel(chat) {
-    panel.innerHTML = '<div data-e2e="chat-header" class="DivChatHeader"></div><div id="msgs"></div>' +
+    panel.innerHTML = '<div></div><div id="msgs"></div>' +
       '<div class="DraftEditor-root"><div class="DraftEditor-editorContainer"><div contenteditable="true" role="textbox"></div></div></div>' +
       '<div><svg data-e2e="message-send"></svg></div>';   // an SVG on the live page too: it has no click()
     var header = panel.firstChild;
-    if (chat.group) header.textContent = chat.title;
-    else { header.innerHTML = '<a><p></p></a>'; header.firstChild.setAttribute('href', '/@' + chat.user); header.firstChild.firstChild.textContent = chat.title; }
-    if (!plain && !chat.group) { var id = document.createElement('p'); id.setAttribute('data-e2e', 'chat-uniqueid'); id.textContent = '@' + chat.user; header.appendChild(id); }
+    header.innerHTML = '<a><p></p></a>';
+    header.querySelector('p').textContent = chat.title;
+    if (!chat.group) header.firstChild.setAttribute('href', '/@' + chat.user);
+    if (!plain && !chat.group) { var id = document.createElement('p'); id.setAttribute('data-e2e', 'chat-uniqueid'); id.textContent = '@' + chat.user; header.firstChild.appendChild(id); }
+    // Up to 2026-12-23 the header had a name of its own. Since then only the friend's name in it has one.
+    if (q.has('nousers')) { header.setAttribute('data-e2e', 'chat-header'); header.className = 'DivChatHeader'; }
+    else header.querySelector('p').setAttribute('data-e2e', 'dm-new-chat-nickname');
     react(header, chat.conv);
     react(panel.querySelector('[contenteditable]'), chat.conv);
     chat.msgs.forEach(bubble);
