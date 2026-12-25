@@ -35,15 +35,18 @@ object Alarms {
 
     fun setNext(c: Context) { setAt(c, Store(c).nextRun()); setCheck(c) }
 
-    fun setCheck(c: Context) {
+    /** Returns when that is. */
+    fun setCheck(c: Context): Long {
         val store = Store(c); val now = System.currentTimeMillis()
-        if (store.checksEvenings) setAt(c, Schedule.nextFixed(now, store.eveningHour, store.eveningMinute, java.util.TimeZone.getDefault()), check = true)
-        else c.getSystemService(AlarmManager::class.java).cancel(intent(c, true))
+        if (!store.checksEvenings) { store.checked = 0; c.getSystemService(AlarmManager::class.java).cancel(intent(c, true)); return Long.MAX_VALUE }
+        if (store.checked == 0L) store.checked = now
+        return Schedule.nextCheck(now, store.checked, store.checkTried, store.eveningHour, store.eveningMinute).also { setAt(c, it, check = true) }
     }
 
     fun cancel(c: Context) {
         Store(c).retryAt = 0
-        c.getSystemService(AlarmManager::class.java).run { cancel(intent(c, false)); cancel(intent(c, true)) }
+        c.getSystemService(AlarmManager::class.java).cancel(intent(c, false))
+        setCheck(c)
         c.getSystemService(JobScheduler::class.java).cancel(NETWORK_JOB)
     }
 

@@ -27,14 +27,29 @@ object Schedule {
         return c.timeInMillis
     }
 
+    private fun dayBefore(time: Long, zone: TimeZone) = Calendar.getInstance(zone).run { timeInMillis = time; add(Calendar.DAY_OF_MONTH, -1); timeInMillis }
+
+    /**
+     * When to look in the evening. [checked]: when that was last done. A look that is late is made up for, but only on its own day.
+     * [tried]: when the last one began. If it did not work, there is another one an hour later.
+     */
+    fun nextCheck(now: Long, checked: Long, tried: Long, hour: Int, minute: Int, zone: TimeZone = TimeZone.getDefault()): Long {
+        val next = nextFixed(now, hour, minute, zone); val latest = dayBefore(next, zone)
+        val soon = maxOf(now + 60_000, if (tried in latest..now) tried + HOUR else 0)
+        return if (checked < latest && Dates.day(soon, zone) == Dates.day(latest, zone)) soon else next
+    }
+
+    /** Whether an evening check that begins [now] is the second try: the first one began after the set time as well and never got done. */
+    fun isSecondTry(now: Long, checked: Long, tried: Long, hour: Int, minute: Int, zone: TimeZone = TimeZone.getDefault()) =
+        tried > checked && tried in dayBefore(nextFixed(now, hour, minute, zone), zone)..now
+
     /**
      * Whether nothing was sent since the latest fixed time, and waiting for the next one would leave out a day. TikTok counts calendar
      * days, so one message on each is enough. Its days may start up to an hour before or after the phone's, so all three must be fine.
      */
     private fun missed(now: Long, last: Long, hour: Int, minute: Int, zone: TimeZone): Boolean {
         val next = nextFixed(now, hour, minute, zone)
-        val latest = Calendar.getInstance(zone).run { timeInMillis = next; add(Calendar.DAY_OF_MONTH, -1); timeInMillis }
-        return last < latest && (-1..1).any { Dates.day(next + it * HOUR, zone) - Dates.day(last + it * HOUR, zone) > 1 }
+        return last < dayBefore(next, zone) && (-1..1).any { Dates.day(next + it * HOUR, zone) - Dates.day(last + it * HOUR, zone) > 1 }
     }
 
     /**

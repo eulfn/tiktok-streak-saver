@@ -58,6 +58,20 @@ class Friend(
             return true
         }
 
+        /** An entry may have become one with another during a run, see [tie]. Its chat is the same. */
+        fun find(all: List<Friend>, id: String, chat: String) = all.find { it.id == id } ?: all.find { chat.isNotEmpty() && it.chat == chat }
+
+        /** Loads a [saved] list into this one and says how many are new. Names may have changed since it was saved, so they count last. */
+        fun merge(all: MutableList<Friend>, saved: List<Friend>): Int {
+            var added = 0
+            saved.forEach { n ->
+                val old = find(all, n.id, n.chat) ?: all.find { it.group == n.group && it.target.isNotEmpty() && it.target.equals(n.target, true) }
+                if (old == null) { all += n; added++ }
+                else all[all.indexOf(old)] = Friend(old.id, n.username, n.displayName, n.enabled, maxOf(old.lastSent, n.lastSent), n.successes, n.failures, n.failuresInARow, n.group, n.chat.ifEmpty { old.chat })
+            }
+            return added
+        }
+
         /** Property names are matched case-insensitively, as the old app did for imported files. */
         fun fromJson(raw: JSONObject): Friend {
             val o = JSONObject()
@@ -148,6 +162,9 @@ object Dates {
 
     /** Whole local days since 1970, the same numbering engine.js uses. */
     fun day(ms: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()) = Math.floorDiv(ms + zone.getOffset(ms), DAY).toInt()
+
+    /** Noon of that day, so that its name is right on both sides of a change to or from summer time. */
+    fun noon(day: Int, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Long = (day * DAY + DAY / 2).let { it - zone.getOffset(it - zone.rawOffset) }
 
     fun format(ms: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).format(Date(ms))
 

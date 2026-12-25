@@ -47,6 +47,8 @@ class StreakService : Service() {
     private var messages = emptyMap<String, String>()
     private var mode = SEND
     private var picked = false
+    /** This evening check is the second try. */
+    private var second = false
     /** An alarm that went off while another job was running. It has its turn right after. */
     private var missed: String? = null
     private val failed = mutableListOf<String>()
@@ -112,6 +114,11 @@ class StreakService : Service() {
         total = pending.size
         val pool = if (store.randomize) BUILT_IN.shuffled() else listOf(store.message)
         messages = ordered.withIndex().associate { (i, f) -> f.id to pool[i % pool.size] }
+        if (mode == CHECK) {
+            second = Schedule.isSecondTry(started, store.checked, store.checkTried, store.eveningHour, store.eveningMinute)
+            store.checkTried = started
+            Alarms.setCheck(this)   // in an hour, in case the app is killed meanwhile. The end of the check sets the right time
+        }
         log(if (mode == SEND) "$total to message, $skipped already done" else if (mode == CHECK) "Evening check, $total groups" else "Looking for streaks")
 
         if (mode == SEND && total == 0) return finish(if (all.isEmpty()) "Nobody is switched on" else "")
@@ -122,6 +129,7 @@ class StreakService : Service() {
         val limit = 5 * 60_000L + total * 20_000L + SCAN_MS
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Feener::Streak").apply { setReferenceCounted(false); acquire(limit + 60_000) }
         main.postDelayed({ cut("Run took too long") }, limit)
+        if (mode == SEND && !picked && store.scheduled) Alarms.setAt(this, started + limit + Schedule.HOUR)   // in case the app is killed meanwhile
         rx = TrafficStats.getUidRxBytes(Process.myUid()); tx = TrafficStats.getUidTxBytes(Process.myUid())
         open()
     }
@@ -195,15 +203,15 @@ class StreakService : Service() {
                 "" -> finish("")
                 "login" -> finish(LOGIN)
                 "captcha" -> finish("TikTok is asking for a captcha. Open Login in the app to solve it")
-                "nochats" -> restart("Chat list did not load")
-                "changed" -> repair()
+                "nochats" -> restart(NO_CHATS)
+                "changed" -> repair(CHANGED)
                 else -> restart(e)
             }
         }
     }
 
     /** TikTok's page is no longer the one Feener knows. A newer Feener may know it, so the user hears about one now and not only at the next daily look. */
-    private fun repair() {
+    private fun repair(reason: String) {
         val mine = generation
         thread {
             val update = runCatching { Updater.check() }.getOrNull()
@@ -213,7 +221,7 @@ class StreakService : Service() {
                     store.prefs.edit().remove("update_checked").apply()   // so that the app offers it as soon as it is opened
                     alert(1004, "Feener ${update.version} is here", "It may fix what TikTok changed.")
                 }
-                finish(CHANGED)
+                finish(reason)
             }
         }
     }
@@ -261,13 +269,13 @@ class StreakService : Service() {
         if (status == "quiet") { total--; return log("${friend.label}: someone already wrote today") }
         if (status == "sent" || status == "dry") {
             sent++
-            if (status == "sent") store.changeFriend(key) { successes++; failuresInARow = 0; lastSent = now }
+            if (status == "sent") store.changeFriend(key, friend.chat) { successes++; failuresInARow = 0; lastSent = now }
             log("${friend.label}: $status $error")
         } else {
             failed += friend.label; why += plain(error)
             // An unconfirmed message may have arrived, so it is reported but never sent again automatically.
             if (status != "unconfirmed") retryUseful = true
-            store.changeFriend(key) {
+            store.changeFriend(key, friend.chat) {
                 failures++; failuresInARow++; lastError = plain(error)
                 if (status == "unconfirmed") lastSent = now
                 if (status == "notfound" && store.autoDisable && failuresInARow >= 3) { enabled = false; disabled += label }
@@ -288,7 +296,7 @@ class StreakService : Service() {
         // Everyone got their message and only the look at the streaks is missing: that waits for the next run.
         if (pending.isEmpty() && (mode == SEND || scanned)) return finish("")
         if (stopping) return finish(STOPPED)
-        if (restarts++ > 0) return finish(reason)
+        if (restarts++ > 0) return if (reason == NO_CHATS) repair(reason) else finish(reason)
         main.postDelayed({ if (running) open() }, 3000)
     }
 
@@ -350,10 +358,10 @@ class StreakService : Service() {
         store.settle()
         var again = false
         if (mode == CHECK) {
-            Alarms.setCheck(this)
             // One more try while the evening is still young enough to do something about it.
-            again = error.isNotEmpty() && !stopped && error != LOGIN && Dates.day(now + Schedule.HOUR) == Dates.day(now) && now - store.prefs.getLong("check_failed", 0) > 12 * Schedule.HOUR
-            if (again) { store.prefs.edit().putLong("check_failed", now).apply(); Alarms.setAt(this, now + Schedule.HOUR, check = true) }
+            val retry = error.isNotEmpty() && !stopped && error != LOGIN && !second
+            if (!retry) store.checked = now
+            again = Alarms.setCheck(this) <= now + Schedule.HOUR && retry   // "Check now" long before the evening gets none, the evening check itself is still to come
             if (scanned) remind()
         }
         close(when {
@@ -412,6 +420,7 @@ class StreakService : Service() {
         private const val OFFLINE = "No internet connection"
         private const val LOGIN = "TikTok login required"
         private const val STOPPED = "Stopped by user"
+        private const val NO_CHATS = "Chat list did not load"
         private const val CHANGED = "TikTok changed its page"
         private const val PACE_MS = 3000
         private const val SERVICE_CHANNEL = "streak_service_channel"

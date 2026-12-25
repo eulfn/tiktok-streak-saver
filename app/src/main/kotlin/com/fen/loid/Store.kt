@@ -20,7 +20,7 @@ class Store(context: Context) {
 
     /** The service and the screens both change friends, so always change the current stored copy. */
     fun changeFriends(block: (MutableList<Friend>) -> Unit) = synchronized(lock) { saveFriends(friends().also(block)) }
-    fun changeFriend(id: String, block: Friend.() -> Unit) = changeFriends { all -> all.find { it.id == id }?.block() }
+    fun changeFriend(id: String, chat: String = "", block: Friend.() -> Unit) = changeFriends { Friend.find(it, id, chat)?.block() }
 
     // ── Streaks ──
     fun streaks(): List<Streak> = runCatching { Streak.listFrom(prefs.getString(STREAKS, null) ?: "[]") }.getOrElse { emptyList() }
@@ -50,6 +50,10 @@ class Store(context: Context) {
     val eveningHour get() = prefs.getInt("evening_hour", 20)
     val eveningMinute get() = prefs.getInt("evening_minute", 0)
     fun setEvening(hour: Int, minute: Int) = edit { putInt("evening_hour", hour); putInt("evening_minute", minute) }
+    /** When the evening check was last done, or first planned. 0 while it is off. */
+    var checked: Long get() = prefs.getLong("check_done", 0); set(v) = edit { putLong("check_done", v) }
+    /** When the last one began. */
+    var checkTried: Long get() = prefs.getLong("check_failed", 0); set(v) = edit { putLong("check_failed", v) }
     val checksEvenings get() = scheduled && evening
 
     /** Conversation ID -> username, learned while opening chats, so later runs go straight to the right one. */

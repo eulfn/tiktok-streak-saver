@@ -39,6 +39,12 @@ object Updater {
         return false
     }
 
+    /** Release notes without the signs for headings and bold text. */
+    fun plain(notes: String) = notes.replace(Regex("(?m)^[#*]+ +|[#*`]+"), "").trim()
+
+    /** Any app can open Feener's window and claim to be the installer, but only the real one hands this back. */
+    val secret = java.util.UUID.randomUUID().toString()
+
     /** Streams straight into the system installer, so no copy is left on disk. Android itself rejects a different signing key. */
     fun install(c: Context, update: Update, progress: (Int) -> Unit) {
         val installer = c.packageManager.packageInstaller
@@ -59,7 +65,7 @@ object Updater {
                     }
                     session.fsync(out)
                 }
-                val result = Intent(c, MainActivity::class.java).setAction(MainActivity.INSTALL_RESULT)
+                val result = Intent(c, MainActivity::class.java).setAction(MainActivity.INSTALL_RESULT).putExtra(MainActivity.SECRET, secret)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                 session.commit(PendingIntent.getActivity(c, 1, result, flags).intentSender)
             }

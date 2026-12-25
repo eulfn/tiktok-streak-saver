@@ -417,7 +417,7 @@ window.feenerRun = async function (job, post) {
       const base = job.scan[c.id], isMine = mineIn(c);
       let recent = messages(c).filter((m) => !isNote(m) && fresh(m));
       // Five messages in a row from one person hide whether the other one wrote.
-      if (!base && !groupChat(c) && recent.length > 4 && new Set(recent.map(isMine)).size < 2 && await older(c)) recent = messages(c).filter((m) => !isNote(m) && fresh(m));
+      if (!base && !groupChat(c) && recent.length > 4 && new Set(recent.map(isMine)).size < 2 && await older(c).catch(() => false)) recent = messages(c).filter((m) => !isNote(m) && fresh(m));
       const news = messages(c).some((m) => isNote(m) && fresh(m) && /streak/.test(m.scene));   // it may have ended just now
       if (base || news || (groupChat(c) ? recent.length : new Set(recent.map(isMine)).size > 1)) picked.push(c);
     });
@@ -476,6 +476,7 @@ window.feenerRun = async function (job, post) {
   // A group streak only needs somebody to write, so a group that is already active today is left alone.
   const skipActiveGroups = async () => {
     for (const t of [...pending.values()].filter((t) => t.ifQuiet)) {
+      post({ t: 'alive' });
       const find = () => allChats().find((c) => groupChat(c) && (t.chat ? c.id === t.chat : norm(c.coreInfo && c.coreInfo.name) === norm(t.name)));
       const c = await until(find, 20000);
       if (!c || !messages(c).some((m) => !isNote(m) && dayOf(m.createdAt) === dayOf(Date.now()))) continue;
@@ -491,7 +492,11 @@ window.feenerRun = async function (job, post) {
   unnamed = !(await until(ready, 12000));   // the list takes 5 to 7 s on good Wi-Fi
   if (unnamed) await until(ready, 13000);
   log('Chat list ready after ' + Math.round(performance.now()) + ' ms');
-  if (!rows().length) return post({ t: 'done', error: captcha() ? 'captcha' : /\/login/.test(location.pathname) ? 'login' : 'nochats' });
+  if (!rows().length) {
+    const error = captcha() ? 'captcha' : /\/login/.test(location.pathname) ? 'login' : 'nochats';
+    if (error === 'nochats') log('No chat list. ' + marks());
+    return post({ t: 'done', error });
+  }
 
   const known = Object.assign({}, job.known);
   const pending = new Map(job.targets.map((t) => [t.key, t]));
@@ -614,9 +619,13 @@ window.feenerRun = async function (job, post) {
   if (job.scan) await scan().catch((e) => log('Could not read the streaks: ' + e.message));   // never spoils a finished run
   if (job.groups && job.groups.length) await oldNames().catch((e) => log('Could not look at the groups: ' + e.message));
   // Several chats and not one of them could be used: TikTok has changed its page, unless the last one only took longer.
-  if (useless > 2 && !useful && !(late && await until(late, 15000))) {
-    log('TikTok changed its page. ' + found);
-    return post({ t: 'done', opened, error: 'changed' });
+  if (useless > 2 && !useful) {
+    const inTime = late && await until(() => captcha() || late(), 15000);
+    if (captcha()) return post({ t: 'done', opened, error: 'captcha' });   // it lies over the chats, so none of them opens
+    if (!inTime) {
+      log('TikTok changed its page. ' + found);
+      return post({ t: 'done', opened, error: 'changed' });
+    }
   }
   post({ t: 'done', opened });
 };

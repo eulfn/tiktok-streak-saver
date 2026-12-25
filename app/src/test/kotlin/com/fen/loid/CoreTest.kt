@@ -283,6 +283,49 @@ class CoreTest {
         assertEquals("TikTok changed its page", StreakService.plain("TikTok changed its page"))
     }
 
+    @Test fun `an evening check that is late is made up for, once and on its own day`() {
+        fun next(now: String, checked: String, tried: String = "2026-05-01 20:00") = Schedule.nextCheck(at(now), at(checked), at(tried), 20, 0)
+        assertEquals(at("2026-05-15 20:00"), next("2026-05-15 09:00", "2026-05-14 20:01"))
+        assertEquals(at("2026-05-15 20:11"), next("2026-05-15 20:10", "2026-05-14 20:01"))   // the alarm is late, and the app was opened
+        assertEquals(at("2026-05-16 20:00"), next("2026-05-15 20:10", "2026-05-15 20:05"))   // done
+        assertEquals(at("2026-05-15 21:00"), next("2026-05-15 20:10", "2026-05-14 20:01", tried = "2026-05-15 20:00"))   // did not work, or the app was killed
+        assertEquals(at("2026-05-15 23:01"), next("2026-05-15 23:00", "2026-05-14 20:01", tried = "2026-05-15 20:00"))   // the phone was off for the second try
+        assertEquals(at("2026-05-16 20:00"), next("2026-05-15 23:30", "2026-05-14 20:01", tried = "2026-05-15 23:20"))   // not after midnight
+        assertEquals(at("2026-05-16 20:00"), next("2026-05-16 09:00", "2026-05-14 20:01"))   // yesterday's is over
+        assertEquals(at("2026-05-16 20:00"), next("2026-05-15 20:10", "2026-05-15 20:09"))   // only switched on now
+    }
+
+    @Test fun `only a check that failed the same evening uses up its second try`() {
+        fun second(now: String, checked: String, tried: String) = Schedule.isSecondTry(at(now), at(checked), at(tried), 20, 0)
+        assertTrue(second("2026-05-15 21:00", "2026-05-14 20:01", "2026-05-15 20:00"))
+        assertFalse(second("2026-05-15 20:00", "2026-05-15 15:01", "2026-05-15 15:00"))   // "Check now" worked in the afternoon
+        assertFalse(second("2026-05-15 20:00", "2026-05-14 20:01", "2026-05-15 15:00"))   // and here it did not
+        assertFalse(second("2026-05-15 20:00", "2026-05-14 20:01", "2026-05-14 20:00"))
+    }
+
+    @Test fun `every day has its right name, also when the clocks change`() {
+        for (id in listOf("Asia/Jakarta", "Europe/Berlin", "America/New_York", "Pacific/Kiritimati", "Pacific/Pago_Pago")) {
+            val zone = TimeZone.getTimeZone(id)
+            for (d in 20_400..20_800) { assertEquals(id, d, Dates.day(Dates.noon(d, zone), zone)); assertEquals(id, 12 * hour, Math.floorMod(Dates.noon(d, zone) + zone.getOffset(Dates.noon(d, zone)), Dates.DAY)) }
+        }
+    }
+
+    @Test fun `loading an old list never puts anybody on it twice`() {
+        fun entry(id: String, user: String, chat: String = "", sent: Long = 0) = Friend(id = id, username = user, chat = chat, lastSent = sent)
+        val now = mutableListOf(entry("a", "new.name", "c1", 5), entry("b", "bima", "c2"), entry("x", "typed"))
+        assertEquals(1, Friend.merge(now, listOf(entry("a", "old.name"), entry("z", "bima.old", "c2"), entry("y", "Typed"), entry("n", "nadia"))))
+        assertEquals(listOf("a", "b", "x", "n"), now.map { it.id }); assertEquals(listOf("c1", "c2", "", ""), now.map { it.chat }); assertEquals(5, now[0].lastSent)
+    }
+
+    @Test fun `a message counts even if the entry became one with another meanwhile`() {
+        val all = mutableListOf(Friend(id = "found", displayName = "Bima", chat = "c1"), Friend(id = "typed", username = "bima"))
+        assertTrue(Friend.tie(all, "c1", false, "bima", "Bima"))
+        assertEquals("typed", Friend.find(all, "found", "c1")!!.id); assertEquals(null, Friend.find(all, "gone", ""))
+    }
+
+    @Test fun `release notes are readable without their signs`() =
+        assertEquals("What is new\nIt works again. TikTok changed.\nOne\n- Two", Updater.plain("## What is new\n**It works again.** TikTok changed.\n* One\n- `Two`\n"))
+
     @Test fun `version comparison`() {
         assertTrue(Updater.newer("5.0.0", "4.1.0")); assertTrue(Updater.newer("4.10.0", "4.9.9"))
         assertFalse(Updater.newer("4.1.0", "4.1.0")); assertFalse(Updater.newer("4.0.9", "4.1.0")); assertFalse(Updater.newer("", "4.1.0"))

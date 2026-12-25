@@ -236,7 +236,7 @@ const tests = {
   },
   async 'page that never loads ends with an error'() {
     const r = await run(newDriver, 'chats=20&silent', job([dm(4)]));
-    assert.equal(r.done.error, 'nochats');
+    assert.equal(r.done.error, 'nochats'); assert.ok(r.logs.some((l) => /Parts:/.test(l)), r.logs.join(' | '));   // for the report
   },
   async 'a card TikTok writes in both names is not a message'() {
     const r = await scan({ 0: 'c bx2 b:goal/3 b', 1: 'm bx2 b:goal/3 b' });
@@ -357,6 +357,19 @@ const tests = {
     const q = 'chats=30&streaks=' + encodeURIComponent('9=t tx5;19=- tx5');
     const r = await run(newDriver, q, job([9, 19].map((i) => ({ ...grp(i), chat: '7:2:' + i, ifQuiet: true }))));
     assert.deepEqual(r.sent.map((s) => s.to), ['Group 19']); assert.equal(r.results['g9'] ?? r.results['Group 9'], 'quiet');
+  },
+  async 'groups that are gone do not keep the app waiting without a word'() {
+    const gone = [1, 2, 3].map((i) => ({ ...grp(i, 'Gone ' + i), chat: '7:2:90' + i, ifQuiet: true }));
+    const r = await run(newDriver, 'chats=30&streaks=' + encodeURIComponent('19=- tx5'), job([...gone, { ...grp(19), chat: '7:2:19', ifQuiet: true }]));
+    assert.ok(r.gap < 30000, r.gap + ' ms without a word'); assert.deepEqual(r.sent.map((s) => s.to), ['Group 19']); assert.match(r.results.g1, /^notfound/);
+  },
+  async 'one chat that cannot be loaded does not stop the look at the others'() {
+    const r = await run(newDriver, 'chats=30&dead=1&streaks=' + encodeURIComponent('0=b bx3 b:goal/5;1=M M b;2=m b b:goal/7'), job([], { scan: {} }));
+    assert.deepEqual(Object.keys(r.streaks || {}).sort(), ['Nick 0', 'Nick 2']); assert.ok(r.logs.some((l) => /^Read 2 streaks/.test(l)), r.logs.join(' | '));
+  },
+  async 'a captcha that comes after the chat list is not a changed page'() {
+    const r = await run(newDriver, 'chats=20&blank&captcha=6000', job([dm(2), dm(4), dm(15)], { known: learnedFor(20) }));
+    assert.equal(r.sent.length, 0); assert.equal(r.done.error, 'captcha');
   },
   async 'a header without any mark stops nobody'() {
     const r = await run(newDriver, 'chats=20&nohead', job([dm(2), dm(4), dm(15), grp(9)], { known: mode ? learnedFor(20) : {} }));

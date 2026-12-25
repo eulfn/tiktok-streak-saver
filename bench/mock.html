@@ -75,6 +75,7 @@
     coreInstance: { get isInitLoadDone() { return come() >= chats.length; }, getMessagesByConversation: function (o) {
       var c = chats.find(function (c) { return c.conv.instance === o.conversation; });
       window.mock.pulls++;
+      if (q.get('dead') === String(c.id)) return Promise.reject(new Error('network'));
       return new Promise(function (r) { setTimeout(function () { c.loaded += 20; o.conversation.hasMoreMessages = c.loaded < c.all.length; r({}); }, 50); });
     } }
   };
@@ -106,6 +107,7 @@
   if (q.has('steps')) chats.forEach(function (c) { if (!c.all) history(c.id, '-x9 b'); });
   before.forEach(function (i) { written(chats[i]); });
   var plain = q.has('plain');
+  if (q.has('captcha')) setTimeout(function () { var puzzle = document.createElement('div'); puzzle.id = 'captcha-verify-container'; document.body.appendChild(puzzle); }, num('captcha'));
   var react = function (el, state, levels) {
     var f = { memoizedState: { memoizedState: { current: state }, next: null }, return: null };
     for (; levels > 0; levels--) f = { memoizedState: null, return: f };

@@ -373,7 +373,6 @@ class MainActivity : Activity() {
         val first = runs.keys.minOrNull() ?: today
         val c = Calendar.getInstance(); val week = c.firstDayOfWeek
         val start = today - (c.get(Calendar.DAY_OF_WEEK) - week + 7) % 7 - 7 * (weeks - 1)
-        val dayOf = { d: Int -> now + (d - today) * Dates.DAY }
         val good = { d: Int -> runs[d]?.first?.ok == true }
         val clean = store.cleanDays(now)
         addFull(row(6) {
@@ -381,13 +380,13 @@ class MainActivity : Activity() {
             if (runs.isEmpty()) addView(muted("Every day I send shows up here", 16).apply { minHeight = dp(34) })
             else { addView(title("$clean")); addView(muted(if (clean == 1) "day without a miss" else "days without a miss", 16)) }
         })
-        addFull(row { for (i in 0 until 7) addWide(muted(format("EEEEE", dayOf(start + i))).apply { gravity = Gravity.CENTER; minHeight = dp(24); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }) }, 4)
+        addFull(row { for (i in 0 until 7) addWide(muted(format("EEEEE", Dates.noon(start + i))).apply { gravity = Gravity.CENTER; minHeight = dp(24); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }) }, 4)
         val cells = mutableListOf<Day>()
         for (w in 0 until weeks) addView(row {
             for (i in 0 until 7) {
                 val d = start + w * 7 + i; val (run, total) = runs[d] ?: (null to 0)
                 val done = if (run == null) 0f else (total - run.failed.size).coerceAtLeast(0).toFloat() / total.coerceAtLeast(1)
-                addView(Day(context, format("d", dayOf(d)), good(d), good(d) && i > 0 && good(d - 1), good(d) && i < 6 && good(d + 1), d == today, if (d > today || d < first) null else done, d == today && state == State.BAD).apply {
+                addView(Day(context, format("d", Dates.noon(d)), good(d), good(d) && i > 0 && good(d - 1), good(d) && i < 6 && good(d + 1), d == today, if (d > today || d < first) null else done, d == today && state == State.BAD).apply {
                     if (d in first..today) {
                         contentDescription = "${dayName(d)}, " + if (run == null) "nothing sent" else if (run.ok) "everyone got it" else "${total - run.failed.size} of $total sent"
                         asButton { daySheet(d) }
@@ -404,7 +403,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dayName(d: Int): String { val now = System.currentTimeMillis(); return when (val n = Dates.day(now) - d) { 0 -> "Today"; 1 -> "Yesterday"; else -> format("EEEE, d MMMM", now - n * Dates.DAY) } }
+    private fun dayName(d: Int) = when (Dates.day(System.currentTimeMillis()) - d) { 0 -> "Today"; 1 -> "Yesterday"; else -> format("EEEE, d MMMM", Dates.noon(d)) }
 
     private fun daySheet(d: Int) = open { s ->
         val today = d == Dates.day(System.currentTimeMillis())
@@ -558,7 +557,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun since(d: Int, now: Long) = if (d == Dates.day(now)) "today" else "since " + day(now - (Dates.day(now) - d) * Dates.DAY).removePrefix("on ")
+    private fun since(d: Int, now: Long) = if (d == Dates.day(now)) "today" else "since " + day(Dates.noon(d)).removePrefix("on ")
 
     private fun friendSheet(id: String) { store.friends().find { it.id == id }?.let(::friendSheet) }
     private fun friendSheet(f: Friend) = open { s ->
@@ -602,7 +601,7 @@ class MainActivity : Activity() {
                 if (on) addView(icon(R.drawable.i_check, 16, look.onSoft), FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
                 else if (s.week[d] != null) addView(View(context).apply { background = rounded(0, 17).apply { setStroke(dp(3), look.line) } }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
             }, LinearLayout.LayoutParams(FILL, dp(34)))
-            addFull(muted(format("EE", now - (today - d) * Dates.DAY).take(2)).apply { gravity = Gravity.CENTER })
+            addFull(muted(format("EE", Dates.noon(d)).take(2)).apply { gravity = Gravity.CENTER })
             contentDescription = dayName(d) + ": " + if (on) "counted" else when (s.week[d]) { null -> "not known"; 1 -> "only you wrote"; 2 -> "only they wrote"; else -> "nobody wrote" }
         })
     }
@@ -755,7 +754,13 @@ class MainActivity : Activity() {
         heading("When should I check?", "Late enough that friends had time to write, early enough to remind them.")
         var pick: (() -> Pair<Int, Int>)? = null
         addFull(wheels(store.eveningHour, store.eveningMinute) { pick = it })
-        addFull(go("Save") { pick!!().let { (h, m) -> store.setEvening(h, m) }; if (store.scheduled) Alarms.setNext(this@MainActivity); s.dismiss(); reload() }, 4)
+        addFull(go("Save") {
+            pick!!().let { (h, m) -> store.setEvening(h, m) }
+            val now = System.currentTimeMillis()
+            if (Dates.day(store.checked) == Dates.day(now)) store.checked = now   // looked today already, so a new time that is over does not count as missed
+            if (store.scheduled) Alarms.setNext(this@MainActivity)
+            s.dismiss(); reload()
+        }, 4)
     }
 
     private fun logIn() = startActivity(Intent(this, LoginActivity::class.java))
@@ -774,7 +779,7 @@ class MainActivity : Activity() {
                     update != null -> if (!quiet || sheet == null) open { s ->
                         heading("Feener ${update.version} is here")
                         addFull(go("Install") { s.dismiss(); install(update) }, 4); addFull(go("Later", Kind.QUIET) { s.dismiss() })
-                        addFull(muted(update.notes.replace(Regex("[#*`]+ ?"), "").trim(), 16).apply { setPadding(dp(4), dp(12), dp(4), 0) })   // last, or long notes would push the buttons off the screen
+                        addFull(muted(Updater.plain(update.notes), 16).apply { setPadding(dp(4), dp(12), dp(4), 0) })   // last, or long notes would push the buttons off the screen
                     }
                     quiet -> {}
                     result.isSuccess -> tell("You have the newest version", "Feener ${BuildConfig.VERSION_NAME}")
@@ -803,6 +808,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action != INSTALL_RESULT) return checkForUpdate(quiet = true)   // the notification about a new version was tapped
+        if (intent.getStringExtra(SECRET) != Updater.secret) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let(::startActivity)
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}
@@ -836,12 +842,7 @@ class MainActivity : Activity() {
     private fun import(json: String) {
         val incoming = runCatching { Friend.listFrom(json) }.getOrNull()?.filter { it.target.length >= 2 || it.chat.isNotEmpty() } ?: return tell("I can’t read this file", "It is not a Feener friend list.")
         var added = 0
-        store.changeFriends { l ->
-            incoming.forEach { n ->
-                val i = l.indexOfFirst { n.chat.isNotEmpty() && it.chat == n.chat || it.group == n.group && it.target.isNotEmpty() && it.target.equals(n.target, true) }
-                if (i < 0) { l += n; added++ } else l[i] = Friend(l[i].id, n.username, n.displayName, n.enabled, maxOf(l[i].lastSent, n.lastSent), n.successes, n.failures, n.failuresInARow, n.group, n.chat.ifEmpty { l[i].chat })
-            }
-        }
+        store.changeFriends { added = Friend.merge(it, incoming) }
         reload()
         tell("Your list is loaded", "$added added, ${incoming.size - added} updated.")
     }
@@ -857,6 +858,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val INSTALL_RESULT = "com.fen.loid.INSTALL_RESULT"
+        const val SECRET = "secret"
         private const val LOOK_EVERY = 15 * 60_000L
         /** When the app last looked by itself, so that a look that fails is not repeated each time the app is opened. */
         private var looked = 0L
