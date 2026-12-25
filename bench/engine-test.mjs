@@ -390,13 +390,48 @@ const tests = {
     assert.match(r.results.user_4, /rejected/); assert.equal(r.results.user_6, 'sent');
   },
   async 'when nothing can be recognised, the app hears it and the report names no names'() {
-    await Promise.all(['blank', 'nobox', 'wrongname'].map(async (q) => {
+    await Promise.all(['blank', 'readonly', 'wrongname'].map(async (q) => {
       const r = await run(newDriver, 'chats=20&' + q, job([dm(2), dm(4), dm(15)], { known: learnedFor(20) }));
       assert.equal(r.done.error, 'changed', q); assert.equal(r.sent.length, 0); assert.ok(Object.values(r.results).every((x) => x.startsWith('error')), q); assert.ok(r.gap < 30000, r.gap + ' ms without a word');
       const line = r.logs.find((l) => l.startsWith('TikTok changed'));
-      assert.match(line, q === 'wrongname' ? /ID readable.*message box 1/ : q === 'nobox' ? /ID readable.*message box 0/ : /ID not readable.*header 0.*message box 0/);
+      assert.match(line, q === 'wrongname' ? /ID readable.*message box 1/ : q === 'readonly' ? /ID readable.*message box 0/ : /ID not readable.*header 0.*message box 0/);
       assert.doesNotMatch(r.logs.join(), /Nick|user_|Group|Somebody|Streak|hello|\d:\d/);
     }));
+  },
+  async 'TikTok renames one part or all of them: every message arrives once, in the right chat, and the report says what was renamed'() {
+    const said = { row: ['chat rows'], id: ['chat ID'], title: [], box: ['message box'], send: ['send button'], sent: ['sent message'] }, all = Object.keys(said).join(), full = [...new Set(Object.values(said).flat())];
+    const cases = [...Object.entries(said).map(([part, l]) => ['&rename=' + part, l]), ['&rename=row,id', ['chat rows', 'chat ID']], ['&rename=' + all, full], ['&nohead&rename=' + all, full], ['&nohead&above&early&open=900&rename=' + all, full]];
+    const people = [2, 14, 21, 38].map((i) => ({ ...dm(i, 'for ' + i), chat: '0:1:' + i })), group = { ...grp(29), chat: '7:2:29', message: 'for 29' };
+    await Promise.all(cases.map(async ([q, expected]) => {
+      const r = await run(newDriver, 'chats=40' + q, job([...people, group], { known: learnedFor(40), paceMs: 500 }));
+      assert.deepEqual(r.sent.map((s) => s.id + ' ' + s.text).sort(), [2, 14, 21, 29, 38].map((i) => i + ' for ' + i).sort(), q); assert.ok(Object.values(r.results).every((x) => x === 'sent'), q + JSON.stringify(r.results));
+      const log = r.logs.filter((l) => l.startsWith('TikTok renamed'));
+      assert.deepEqual(log.map((l) => l.match(/the (.*), found/)[1]).sort(), [...expected].sort(), q); assert.doesNotMatch(r.logs.join(), /Nick|user_|Group \d|\d:\d/); assert.ok(r.gap < 30000);
+    }));
+  },
+  async 'TikTok renames nothing: no spare way is used'() {
+    const r = await run(newDriver, 'chats=40', job([dm(4), dm(38), grp(9)], { known: learnedFor(40) }));
+    assert.equal(r.sent.length, 3); assert.equal(r.logs.filter((l) => /renamed/.test(l)).length, 0);
+  },
+  async 'TikTok renames the send button and it cannot be told apart: Enter sends, and if that does nothing, nobody gets anything twice'() {
+    const people = [dm(2), dm(4), dm(15)], known = learnedFor(20);
+    const [enter, none] = await Promise.all(['', '&noenter'].map((q) => run(newDriver, 'chats=20&always&rename=send' + q, job(people, { known }))));
+    assert.deepEqual(enter.sent.map((s) => s.id).sort((a, b) => a - b), [2, 4, 15]); assert.ok(enter.logs.some((l) => /Enter key/.test(l)));
+    assert.equal(none.sent.length, 0); assert.equal(none.done.error, 'changed'); assert.ok(Object.values(none.results).every((x) => /ignored/.test(x))); assert.ok(none.gap < 30000, none.gap + ' ms without a word');
+  },
+  async 'TikTok renames everything: another name in the header still stops the message when the names in the list are known'() {
+    const r = await run(newDriver, 'chats=20&wrongname&rename=row,id,box,send,sent', job([dm(2), dm(4)], { known: learnedFor(20) }));
+    assert.equal(r.sent.length, 0);
+  },
+  async 'TikTok renames everything and hides the chat IDs: nothing is sent'() {
+    const r = await run(newDriver, 'chats=20&plain&rename=row,title,box,send,sent', job([dm(2), dm(4)], { known: learnedFor(20) }));
+    assert.equal(r.sent.length, 0); assert.equal(r.done.error, 'nochats');
+  },
+  async 'TikTok renames everything: the streaks are read all the same'() {
+    const history = { 0: 'b bx11 b:goal/100 bx3', 1: 'b b b:back/50+end/50 - bx9', 2: 'm b b:few/30+end/42 m bx9' };
+    const query = (q) => run(newDriver, 'chats=30' + q + '&streaks=' + encodeURIComponent(Object.entries(history).map(([i, h]) => i + '=' + h).join(';')), job([], { scan: {} }));
+    const [as, renamed] = await Promise.all(['', '&rename=row,id,title,box,send,sent'].map(query)), numbers = (r) => Object.values(r.streaks).map((s) => [s.id, s.n, s.day, s.ended]).sort();
+    assert.ok(numbers(as).length >= 2); assert.deepEqual(numbers(renamed), numbers(as));
   },
   async 'a slow page or two closed chats are not taken for a changed page'() {
     const [slow, two] = await Promise.all([run(newDriver, 'chats=20&open=9000', job([dm(2), dm(4), dm(15)], { known: learnedFor(20) })), run(newDriver, 'chats=20&blank', job([dm(2), dm(4)], { known: learnedFor(20) }))]);

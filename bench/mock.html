@@ -19,10 +19,13 @@
   another chat during typing, and ?echo has the friend send the same text at the same moment.
   TikTok changing its page: ?nohead leaves out every mark of the header, ?nobox those of the message box, ?blank both and the
   IDs, ?deep=n puts the IDs n levels up, and ?wrongname shows another name. ?early switches the ID at once and the rest after
-  ?open=ms, as the live page did on 2026-12-25 (0.2 to 1.4 s).
+  ?open=ms, as the live page did on 2026-12-25 (0.2 to 1.4 s). ?rename=row,id,title,box,send,sent gives those parts other names,
+  and ?above puts the open chat's ID over the whole list as well. As on the live page, the send button is only there when
+  there is text in the box, and Enter sends too; ?always shows the button at all times, ?noenter ignores the key. ?readonly has no place to type in.
 -->
 <style>
   #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
+  svg { width: 20px; height: 20px }
   .row { position: absolute; height: 72px; left: 0; right: 0 }
 </style>
 <div id="app">
@@ -108,8 +111,9 @@
     for (; levels > 0; levels--) f = { memoizedState: null, return: f };
     if (!plain) el.__reactFiber$mock = f;
   };
-  var blank = q.has('blank'), nohead = blank || q.has('nohead'), nobox = blank || q.has('nobox'), deep = num('deep', 0);
+  var blank = q.has('blank'), nohead = blank || q.has('nohead'), nobox = blank || q.has('nobox') || /\bbox\b/.test(q.get('rename')), deep = num('deep', 0);
   var failFor = q.get('fail');           // this user's messages end in a failed state
+  var renamed = (q.get('rename') || '').split(','), label = function (part, name) { return renamed.indexOf(part) < 0 ? name : 'qa-' + renamed.indexOf(part); };
   var silent = q.has('silent');          // the page never renders any chat
 
   var mock = window.mock = { chats: chats, sent: [], opened: [], pulls: 0, current: null };
@@ -127,10 +131,10 @@
       var row = document.createElement('div');
       row.className = 'row';
       row.style.top = i * ROW + 'px';
-      row.setAttribute('data-e2e', 'dm-new-conversation-item');
-      if (!plain) row.setAttribute('data-conv-id', chat.conv.id);
+      row.setAttribute('data-e2e', label('row', 'dm-new-conversation-item'));
+      if (!plain) row.setAttribute(label('id', 'data-conv-id'), chat.conv.id);
       react(row, chat.conv);
-      row.innerHTML = '<img><p class="PInfoNickname"></p><p class="PInfoExtractTime"></p>';
+      row.innerHTML = '<img><p class="' + label('title', 'PInfoNickname') + '"></p><p class="PInfoExtractTime"></p>';
       if (chat.named && !(lastly[chat.id] > Date.now() - born)) row.children[0].setAttribute('src', (q.get('pics') || 'about:blank?') + chat.id);
       row.children[1].textContent = chat.named ? chat.title : '';
       row.children[2].textContent = chat.preview;
@@ -148,14 +152,15 @@
   function open(chat) {
     mock.opened.push(chat.id);
     mock.current = chat;
+    if (q.has('above')) react(document.getElementById('app'), chat.conv);
     if (q.has('early')) panel.querySelectorAll('.header, .header p, [contenteditable]').forEach(function (el) { react(el, chat.conv); });
     setTimeout(function () { if (mock.current === chat) renderPanel(chat); }, openDelay);
   }
 
   function renderPanel(chat) {
     panel.innerHTML = '<div></div><div id="msgs"></div>' +
-      '<div class="' + (nobox ? 'x1' : 'DraftEditor-root') + '"><div><div contenteditable="true"' + (nobox ? '' : ' role="textbox"') + '></div></div></div>' +
-      '<div><svg data-e2e="message-send"></svg></div>';   // an SVG on the live page too: it has no click()
+      '<div class="' + (nobox ? 'x1' : 'DraftEditor-root') + '"><div><div contenteditable="' + !q.has('readonly') + '"' + (nobox ? '' : ' role="textbox"') + '></div></div></div>' +
+      '<div><svg data-e2e="' + label('send', 'message-send') + '"></svg></div>';   // an SVG on the live page too: it has no click()
     var header = panel.firstChild;
     header.innerHTML = '<a><p></p></a>';
     header.className = 'header';
@@ -170,7 +175,11 @@
     chat.msgs.forEach(bubble);
     var box = panel.querySelector('[contenteditable]');
     if (q.has('draft')) box.textContent = 'unfinished';
+    var svg = panel.querySelector('svg'), show = function () { svg.style.display = box.textContent || q.has('always') ? '' : 'none'; };
+    show();
+    box.addEventListener('keydown', function (e) { if (e.keyCode === 13 && !q.has('noenter')) { e.preventDefault(); send(chat); } });
     box.addEventListener('input', function () {
+      show();
       if (q.has('cut')) box.textContent = box.textContent.slice(0, num('cut'));
       if (q.has('jump') && chat !== chats[0]) { mock.current = chats[0]; renderPanel(chats[0]); }
     });
@@ -182,7 +191,7 @@
 
   function bubble(m) {
     var b = document.createElement('div');
-    b.setAttribute('data-e2e', 'dm-new-chat-item');
+    b.setAttribute('data-e2e', label('sent', 'dm-new-chat-item'));
     b.className = plain && m.failed ? 'DivMessage DivSendFailed' : 'DivMessage';
     react(b, m, Math.min(deep, 12));
     b.textContent = m.text;

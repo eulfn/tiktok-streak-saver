@@ -4,12 +4,13 @@
 //       bare: IDs of friends' chats the app has no picture for. groups: [{ key, name }], switched off and never found so far
 // post: receives { t: 'alive' | 'log' | 'learn' | 'renamed' | 'next' | 'sending' | 'result' | 'streak' | 'scanned' | 'faces' | 'group' | 'done', ... }
 window.feenerRun = async function (job, post) {
-  const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"];
+  const ROWS = ["[data-e2e*='dm-new-conversation-item']", "[data-e2e*='chat-list-item']", "[data-e2e*='chat-item-wrapper']"], LABELLED = ROWS.join();
   // Since 2026-12-24 TikTok's classes have no readable names, so there the friend's or group's name in the header stands for it.
   const HEADER = '[data-e2e="chat-header"], [class*="ChatHeader"], [class*="chatHeader"], [data-e2e="dm-new-chat-nickname"]';
   const USERNAME = '[data-e2e="chat-uniqueid"]';
   const TITLE = '[data-e2e="dm-new-conversation-nickname"], [class*="InfoNickname"], [class*="Nickname"]';
   const COMPOSER = '[class*="DraftEditor-root"] [contenteditable="true"], div[contenteditable="true"][role="textbox"]';
+  const EDITABLE = '[contenteditable="true"]';
   const SEND = '[data-e2e="message-send"], [data-e2e*="send"], [data-e2e*="Send"]';
   const BUBBLE = '[data-e2e="dm-new-chat-item"], [data-e2e="chat-item"], [data-e2e*="message-item"]';
 
@@ -17,6 +18,9 @@ window.feenerRun = async function (job, post) {
   const norm = (s) => (s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
   const squash = (s) => (s || '').replace(/\s+/g, '');
   const log = (m) => post({ t: 'log', m });
+  // TikTok may rename any part of its page. Each one that a message needs is then found by what it does, and the report says so.
+  const spares = new Set();
+  const spare = (part) => { if (!spares.has(part)) { spares.add(part); log('TikTok renamed the ' + part + ', found it another way'); } };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Resolves with the first truthy value of test(), re-checked on every DOM change; null on timeout.
@@ -33,29 +37,49 @@ window.feenerRun = async function (job, post) {
   // TikTok's own object behind an element, read from React's state: the chat it belongs to or the message it shows.
   // Every use has a fallback for when TikTok changes this.
   const fiber = (el) => { const k = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')); return k ? el[k] : null; };
-  const model = (el, has, levels) => {
+  const holding = (el, has, levels) => {
     for (let f = fiber(el), i = 0; f && i < levels; f = f.return, i++)
       for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next)
-        for (const v of [h.memoizedState, h.memoizedState && h.memoizedState.current]) if (v && typeof v === 'object' && has(v)) return v;
+        for (const v of [h.memoizedState, h.memoizedState && h.memoizedState.current]) if (v && typeof v === 'object' && has(v)) return { v, at: f };
     return null;
   };
+  const model = (...what) => { const h = holding(...what); return h && h.v; };
   const selfIn = (c) => String(c.ctx && c.ctx.option && c.ctx.option.userId);   // the user's own account number
-  const chatOf = (el, levels = 25) => model(el, (v) => 'isGroupChat' in v && 'id' in v, levels);
+  const isChat = (v) => 'isGroupChat' in v && 'id' in v;
+  const chatOf = (el, levels = 25) => model(el, isChat, levels);
   const messageOf = (el) => model(el, (v) => 'flightStatus' in v && 'clientId' in v, 20);
 
-  const rows = () => {
-    for (const s of ROWS) {
-      const found = document.querySelectorAll(s);
-      if (found.length) return [...found].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+  // Rows without their label: the outermost element of each chat, i.e. its parent belongs to another chat or to none.
+  // On 2026-12-25 that gave exactly the 25 labelled rows of the real page, and the open chat, which is the one to write in.
+  const unlabelled = () => {
+    const found = new Map(), list = listEl && listEl.isConnected ? listEl : document.body;
+    for (const el of list.querySelectorAll('div, li, a')) {
+      const own = holding(el, isChat, 8), above = own && holding(el.parentElement, isChat, 9);
+      if (own && !(above && (above.at === own.at || above.at.alternate === own.at)) && !found.has(own.v.id) && !$(EDITABLE, el)) found.set(own.v.id, el);
     }
-    return [];
+    return [...found.values()];
   };
+  let unnamed = false;   // looked for that way only when no labelled row came, because it is slow
+  const rows = () => {
+    let found = [];
+    for (const s of [...ROWS, '[data-conv-id]']) if ((found = [...document.querySelectorAll(s)]).length) break;
+    if (!found.length && unnamed) found = unlabelled();
+    if (found.length && !found[0].matches(LABELLED)) spare('chat rows');
+    return found.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+  };
+  const titleIn = (row) => $(TITLE, row) || [...row.querySelectorAll('*')].find((e) => !e.firstElementChild && e.textContent.trim());
   const titleOf = (row) => {
-    const el = $(TITLE, row);
+    const el = titleIn(row);
     return ((el ? el.textContent : (row.innerText || row.textContent).trim().split('\n')[0]) || '').trim();
   };
   // The conversation ID holds both accounts' permanent user IDs, so it survives nickname and username changes.
-  const idOf = (row) => row.dataset.convId || titleOf(row);
+  const convOf = (row) => {
+    if (row.dataset.convId) return row.dataset.convId;
+    const c = chatOf(row, 8);
+    if (c) spare('chat ID');
+    return c ? String(c.id) : '';
+  };
+  const idOf = (row) => convOf(row) || titleOf(row);
   const isGroup = (row) => { const c = chatOf(row); return c ? !!c.isGroupChat : null; };   // null: unknown
   // Goes through what the page keeps beside a name, near things first, because the place differs between versions of the page.
   const beside = (row, has) => {
@@ -70,7 +94,7 @@ window.feenerRun = async function (job, post) {
         } catch { }   // some objects refuse to be read
         return null;
       };
-      for (let f = fiber($(TITLE, row)), i = 0; f && i < 12; f = f.return, i++) {
+      for (let f = fiber(titleIn(row)), i = 0; f && i < 12; f = f.return, i++) {
         let hit = look(f.memoizedProps, reach);
         for (let h = f.memoizedState; !hit && h && typeof h === 'object' && 'next' in h; h = h.next) hit = look(h.memoizedState, reach);
         if (hit) return hit;
@@ -81,7 +105,7 @@ window.feenerRun = async function (job, post) {
   // The username behind a chat, from TikTok's own list, so that no chat has to be opened to find out. The account number
   // beside it must be the other one in the chat's ID, not the user's own. '' when the page does not say.
   const userOf = (row) => {
-    const c = chatOf(row), self = c && c.instance ? selfIn(c.instance) : '', ids = (row.dataset.convId || '').split(':').filter((id) => id !== self);
+    const c = chatOf(row), self = c && c.instance ? selfIn(c.instance) : '', ids = convOf(row).split(':').filter((id) => id !== self);
     const u = c && !c.isGroupChat && beside(row, (v) => typeof v.uniqueId === 'string' && ids.includes(String(v.id)));
     return u ? u.uniqueId.toLowerCase() : '';
   };
@@ -144,13 +168,22 @@ window.feenerRun = async function (job, post) {
   };
   // The header, once there is a name in it.
   const header = () => { const h = $(HEADER); return h && h.textContent.trim() ? h : null; };
+  // Without its label the message box is the place to type in that belongs to a chat, or the only one on the page.
+  const composer = () => {
+    const box = $(COMPOSER);
+    if (box) return box;
+    const all = [...document.querySelectorAll(EDITABLE)], other = all.find((e) => chatOf(e, 60)) || (all.length === 1 ? all[0] : null);
+    if (other) spare('message box');
+    return other;
+  };
   // On 2026-12-25 the ID was 24 levels above the message box.
-  const openChat = () => chatOf($(COMPOSER), 60) || chatOf($(HEADER), 60);
+  const openChat = () => chatOf(composer(), 60) || chatOf($(HEADER), 60);
   // Whether the open chat is the given one: true, false, or null when the page does not say.
   const isOpen = (id) => { const c = openChat(); return c ? c.id === id : null; };
   // The ID decides. TikTok may rename the header, but one that shows another name contradicts the ID, and then nobody gets anything.
-  // Only where the page gives no ID, the name has to do.
-  const shown = (id, title) => { const open = isOpen(id), h = header(); return open !== false && (h && (title || open) ? norm(h.textContent).includes(norm(title)) : !!open); };
+  // Only where the page gives no ID, the name has to do. A name read from a row without labels may be something else, like the
+  // last message, so it cannot contradict.
+  const shown = (id, title) => { const open = isOpen(id), h = header(); return open && !$(TITLE) || open !== false && (h && (title || open) ? norm(h.textContent).includes(norm(title)) : !!open); };
 
   // Clicks a row and waits until that chat is showing. Returns { user, group } or null.
   const openRow = async (row, id, title, group) => {
@@ -163,7 +196,7 @@ window.feenerRun = async function (job, post) {
       // Where the name cannot tell that this is over, a box that has stayed the same for 2 s does: there is no name, or it was the
       // same in the chat before.
       let box, since;
-      const steady = () => { const b = $(COMPOSER); if (b !== box) { box = b; since = Date.now(); } return !!b && Date.now() - since >= 2000; };
+      const steady = () => { const b = composer(); if (b !== box) { box = b; since = Date.now(); } return !!b && Date.now() - since >= 2000; };
       const ready = () => { const h = header(); return h && title && signature() !== before ? true : h && !title && known[id] ? userIn(h) === known[id] : steady(); };
       if (!(await until(() => shown(id, title) && ready(), 7000))) return null;
     } else {
@@ -180,7 +213,7 @@ window.feenerRun = async function (job, post) {
   // Only names made of letters and dashes, and nothing that is written in a chat.
   const marks = () => {
     const count = (s) => document.querySelectorAll(s).length;
-    const parts = [...document.querySelectorAll('[data-e2e]')].filter((e) => !e.closest(ROWS.join())).map((e) => e.dataset.e2e).filter((n) => /^[a-z-]+$/i.test(n));
+    const parts = [...document.querySelectorAll('[data-e2e]')].filter((e) => !e.closest(LABELLED)).map((e) => e.dataset.e2e).filter((n) => /^[a-z-]+$/i.test(n));
     return 'ID ' + (openChat() ? '' : 'not ') + 'readable, header ' + count(HEADER) + ', username ' + count(USERNAME) + ', message box ' + count(COMPOSER) +
       ' of ' + count('[contenteditable="true"]') + ', send button ' + count(SEND) + ', messages ' + count(BUBBLE) + '. Parts: ' + [...new Set(parts)].slice(0, 40).join(' ');
   };
@@ -195,7 +228,6 @@ window.feenerRun = async function (job, post) {
     return null;
   };
   const type = async (box, text) => {
-    if (squash(box.textContent)) clear(box);
     const editor = draftEditor(box);
     if (editor) {
       const data = new DataTransfer();
@@ -209,10 +241,13 @@ window.feenerRun = async function (job, post) {
     return until(() => squash(box.textContent) === squash(text), 2000);
   };
 
-  const mine = (text) => [...document.querySelectorAll(BUBBLE)].filter((b) => {
-    const m = messageOf(b);
-    return (!m || m.isFromMe) && squash(b.textContent).includes(squash(text));
-  });
+  const mine = (text) => {
+    const says = (b) => squash(b.textContent).includes(squash(text)), labelled = document.querySelectorAll(BUBBLE);
+    if (labelled.length) return [...labelled].filter((b) => { const m = messageOf(b); return (!m || m.isFromMe) && says(b); });
+    const found = [...document.querySelectorAll('div, p, span')].filter((e) => says(e) && ![...e.children].some(says) && (messageOf(e) || {}).isFromMe);
+    if (found.length) spare('sent message');
+    return found;
+  };
   const nameOf = (bubble) => { const m = messageOf(bubble); return m ? m.clientId : bubble; };
   const stateOf = (bubble) => {
     const m = bubble && messageOf(bubble);
@@ -220,19 +255,44 @@ window.feenerRun = async function (job, post) {
     return bubble && (/fail|error/i.test(bubble.className) || $('[class*="Fail"], [class*="fail"], [class*="Error"]', bubble)) ? 'failed' : 'unknown';
   };
 
+  // Buttons beside the message box. TikTok shows the one for sending only once there is text in the box.
+  const buttons = (box) => {
+    const at = box.getBoundingClientRect(), BUTTON = 'button, [role="button"], svg';
+    return [...document.querySelectorAll(BUTTON)].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width && r.left >= at.left && Math.abs(r.top + r.bottom - at.top - at.bottom) < 120 && !e.parentElement.closest(BUTTON);
+    });
+  };
+  let unsent = false;   // no labelled send button in this run, so no long wait for it in the next chat
+  const press = (button, box) => button
+    ? button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))   // an SVG has no click()
+    : box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+
   // The caller has already verified the header.
   const deliver = async (target, stillOpen) => {
-    const box = await until(() => $(COMPOSER), 5000);
+    const box = await until(composer, 5000);
     if (!box) return ['error', 'Message box not found'];
+    if (squash(box.textContent)) clear(box);
+    let idle = buttons(box);
     if (!(await type(box, target.message))) { clear(box); return ['error', 'Could not type the message']; }
-    const button = await until(() => $(SEND, $('[data-e2e="dm-new-chatbox"]') || document), 2000);
-    if (job.dryRun) { clear(box); return ['dry', button ? '' : 'Send button not found']; }
-    if (!button) { clear(box); return ['error', 'Send button not found']; }
+    let button = await until(() => $(SEND, $('[data-e2e="dm-new-chatbox"]') || document), unsent ? 300 : 2000);
+    if (!button) {
+      unsent = true;
+      const fresh = () => buttons(box).filter((b) => !idle.includes(b));
+      if (fresh().length !== 1) {   // the other buttons may have come late, so once more from an empty box
+        clear(box); await sleep(300); idle = buttons(box);
+        if (!(await type(box, target.message))) { clear(box); return ['error', 'Could not type the message']; }
+        await until(() => fresh().length, 1000);
+      }
+      button = fresh().length === 1 ? fresh()[0] : null;   // still unclear: the Enter key sends too, and cannot hit a wrong button
+      spare(button ? 'send button' : 'send button (Enter key)');
+    }
+    if (job.dryRun) { clear(box); return ['dry', '']; }
     if (!box.isConnected || !stillOpen()) { clear(box); return ['error', 'Chat changed before sending']; }
     const before = new Set(mine(target.message).map(nameOf));
     const added = () => mine(target.message).find((b) => !before.has(nameOf(b)));
     post({ t: 'sending', key: target.key });   // lets the app know not to retry if the page dies now
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));   // an SVG has no click()
+    press(button, box);
     // Past this point the message may be out, so nothing below may lead to a resend.
     // About 10 s after it opened, the page loses its live connection and needs 5 s to get it back. A message sent just then
     // was confirmed after 7 s on good Wi-Fi, so both waits are long. Together they stay below the app's 45 s of silence.
@@ -427,7 +487,9 @@ window.feenerRun = async function (job, post) {
   // ── Run ──
   if (/\/login/.test(location.pathname)) return post({ t: 'done', error: 'login' });
   const captcha = () => $('#captcha-verify-container, [class*="captcha-verify"], [class*="captcha_verify"]');
-  await until(() => rows().length || captcha() || /\/login/.test(location.pathname), 25000);
+  const ready = () => rows().length || captcha() || /\/login/.test(location.pathname);
+  unnamed = !(await until(ready, 12000));   // the list takes 5 to 7 s on good Wi-Fi
+  if (unnamed) await until(ready, 13000);
   log('Chat list ready after ' + Math.round(performance.now()) + ' ms');
   if (!rows().length) return post({ t: 'done', error: captcha() ? 'captcha' : /\/login/.test(location.pathname) ? 'login' : 'nochats' });
 
@@ -445,7 +507,7 @@ window.feenerRun = async function (job, post) {
   const named = (name, group = false) => name && target((t) => isNamed(t, name, group));
 
   const handle = async (row, pick) => {
-    const id = idOf(row), title = titleOf(row), user = userOf(row), permanent = !!row.dataset.convId;
+    const id = idOf(row), title = titleOf(row), user = userOf(row), permanent = !!convOf(row);
     const t0 = Date.now();
     const chat = await openRow(row, id, title, isGroup(row));
     log('Opened chat ' + ++opened + ' in ' + (Date.now() - t0) + ' ms');
@@ -476,7 +538,7 @@ window.feenerRun = async function (job, post) {
     const stillOpen = () => { const user = userIn(header()); return shown(id, title) && (chat.group || user === chat.user || !user && !!isOpen(id)); };
     const [status, error] = stillOpen() ? await deliver(t, stillOpen) : ['error', 'Chat changed before sending'];
     lastSend = Date.now();
-    if (/not found/.test(error)) { useless++; late = null; found = marks(); } else useful++;
+    if (/not found|ignored/.test(error)) { useless++; late = null; found = marks(); } else useful++;
     // The same person may be on the list twice, once found and once typed in. One message is enough.
     const same = (o) => o.chat === id || !!chat.user && isNamed(o, chat.user, false);
     for (const o of [t, ...[...pending.values()].filter((o) => o !== t && same(o))]) {
@@ -488,7 +550,7 @@ window.feenerRun = async function (job, post) {
   // Names can take most of a minute to load. A friend's chat that is already known by its ID can be opened without:
   // openRow then insists on the exact chat ID, and on the username if it is known.
   const early = new Set();   // tried that way without success
-  const knownFriend = (row) => { const id = row.dataset.convId; return isGroup(row) === false && !early.has(id) && (byChat(id) || named(known[id]) || named(userOf(row))); };
+  const knownFriend = (row) => { const id = convOf(row); return isGroup(row) === false && !early.has(id) && (byChat(id) || named(known[id]) || named(userOf(row))); };
 
   // Goes through the list from the top, opening only rows that want({ id, title, group, user }, position) accepts.
   // Repeats while the list is still loading and needed() says it could still hold someone.
