@@ -40,8 +40,8 @@ window.feenerRun = async function (job, post) {
     return null;
   };
   const selfIn = (c) => String(c.ctx && c.ctx.option && c.ctx.option.userId);   // the user's own account number
-  const chatOf = (el) => model(el, (v) => 'isGroupChat' in v && 'id' in v, 25);
-  const messageOf = (el) => model(el, (v) => 'flightStatus' in v && 'clientId' in v, 6);
+  const chatOf = (el, levels = 25) => model(el, (v) => 'isGroupChat' in v && 'id' in v, levels);
+  const messageOf = (el) => model(el, (v) => 'flightStatus' in v && 'clientId' in v, 20);
 
   const rows = () => {
     for (const s of ROWS) {
@@ -142,32 +142,47 @@ window.feenerRun = async function (job, post) {
     const m = link && link.getAttribute('href').match(/\/@([^/?#]+)/);
     return m ? decodeURIComponent(m[1]).toLowerCase() : '';
   };
+  // The header, once there is a name in it.
+  const header = () => { const h = $(HEADER); return h && h.textContent.trim() ? h : null; };
+  // On 2026-12-25 the ID was 24 levels above the message box.
+  const openChat = () => chatOf($(COMPOSER), 60) || chatOf($(HEADER), 60);
   // Whether the open chat is the given one: true, false, or null when the page does not say.
-  const isOpen = (id) => { const c = chatOf($(COMPOSER)) || chatOf($(HEADER)); return c ? c.id === id : null; };
+  const isOpen = (id) => { const c = openChat(); return c ? c.id === id : null; };
+  // The ID decides. TikTok may rename the header, but one that shows another name contradicts the ID, and then nobody gets anything.
+  // Only where the page gives no ID, the name has to do.
+  const shown = (id, title) => { const open = isOpen(id), h = header(); return open !== false && (h && (title || open) ? norm(h.textContent).includes(norm(title)) : !!open); };
 
   // Clicks a row and waits until that chat is showing. Returns { user, group } or null.
   const openRow = async (row, id, title, group) => {
-    const want = norm(title);
-    const signature = () => { const h = $(HEADER); return h ? userIn(h) + '|' + norm(h.textContent) : ''; };
+    const listed = userOf(row), signature = () => { const h = header(); return h ? userIn(h) + '|' + norm(h.textContent) : ''; };
     const before = signature();
-    const shows = () => { const h = $(HEADER); return h && norm(h.textContent).includes(want) ? h : null; };
     row.click();
-    await until(() => isOpen(id) !== null || shows(), 5000);
-    let header;
+    await until(() => isOpen(id) !== null || shown(id, title), 5000);
     if (isOpen(id) !== null) {
-      if (!(await until(() => isOpen(id) && shows(), 5000))) return null;
-      header = $(HEADER);
-      if (!title && known[id] && !(await until(() => userIn(header) === known[id], 3000))) return null;
-      if (!group) await until(() => userIn(header), 3000);
-    } else if (!title) {
-      return null;
+      // The ID is right within 0.1 s. The name follows up to 0.7 s later, and in the same moment TikTok replaces the message box.
+      // Where the name cannot tell that this is over, a box that has stayed the same for 2 s does: there is no name, or it was the
+      // same in the chat before.
+      let box, since;
+      const steady = () => { const b = $(COMPOSER); if (b !== box) { box = b; since = Date.now(); } return !!b && Date.now() - since >= 2000; };
+      const ready = () => { const h = header(); return h && title && signature() !== before ? true : h && !title && known[id] ? userIn(h) === known[id] : steady(); };
+      if (!(await until(() => shown(id, title) && ready(), 7000))) return null;
     } else {
       // "Nick 1" is also part of "Nick 10", so an unchanged header only counts once it has had time to update.
-      header = await until(() => signature() !== before && shows(), before.includes(want) ? 1500 : 5000) || shows();
-      if (!header) return null;
+      if (!title || !(await until(() => signature() !== before && shown(id, title), before.includes(norm(title)) ? 1500 : 5000) || shown(id, title))) return null;
     }
-    const user = group ? '' : userIn(header);
+    const c = openChat();
+    if (group === null && c) group = !!c.isGroupChat;
+    const user = group ? '' : await until(() => userIn(header()), listed ? 0 : 3000) || listed;
     return { user, group: group === null ? !user : group };
+  };
+
+  // For the report when TikTok has changed its page: what is still found, and TikTok's own names for the parts of the page.
+  // Only names made of letters and dashes, and nothing that is written in a chat.
+  const marks = () => {
+    const count = (s) => document.querySelectorAll(s).length;
+    const parts = [...document.querySelectorAll('[data-e2e]')].filter((e) => !e.closest(ROWS.join())).map((e) => e.dataset.e2e).filter((n) => /^[a-z-]+$/i.test(n));
+    return 'ID ' + (openChat() ? '' : 'not ') + 'readable, header ' + count(HEADER) + ', username ' + count(USERNAME) + ', message box ' + count(COMPOSER) +
+      ' of ' + count('[contenteditable="true"]') + ', send button ' + count(SEND) + ', messages ' + count(BUBBLE) + '. Parts: ' + [...new Set(parts)].slice(0, 40).join(' ');
   };
 
   const clear = (box) => {
@@ -213,7 +228,7 @@ window.feenerRun = async function (job, post) {
     const button = await until(() => $(SEND, $('[data-e2e="dm-new-chatbox"]') || document), 2000);
     if (job.dryRun) { clear(box); return ['dry', button ? '' : 'Send button not found']; }
     if (!button) { clear(box); return ['error', 'Send button not found']; }
-    if (!stillOpen()) { clear(box); return ['error', 'Chat changed before sending']; }
+    if (!box.isConnected || !stillOpen()) { clear(box); return ['error', 'Chat changed before sending']; }
     const before = new Set(mine(target.message).map(nameOf));
     const added = () => mine(target.message).find((b) => !before.has(nameOf(b)));
     post({ t: 'sending', key: target.key });   // lets the app know not to retry if the page dies now
@@ -420,6 +435,7 @@ window.feenerRun = async function (job, post) {
   const pending = new Map(job.targets.map((t) => [t.key, t]));
   const done = new Set();   // opened this run
   let lastSend = 0, opened = 0;
+  let useless = 0, useful = 0, late = null, found = '';   // chats that could not be used and could be; whether the last one is there after all
   const target = (test) => [...pending.values()].find(test);
   const byChat = (id) => target((t) => t.chat && t.chat === id);
   // A chat ID is proof of who somebody is, so a name only counts for those without one: names change, and somebody else may
@@ -437,6 +453,7 @@ window.feenerRun = async function (job, post) {
     done.add(id);
     if (!chat) {
       log('Chat did not open in time');
+      useless++; late = () => shown(id, title); found = marks();
       // Not the same as "not found", which turns a friend off after three runs.
       const t = pick || byChat(id) || isGroup(row) !== false && named(norm(title), true) || permanent && named(known[id]) || named(user);
       if (t) { pending.delete(t.key); post({ t: 'result', key: t.key, status: 'error', error: 'Chat did not open' }); }
@@ -446,18 +463,20 @@ window.feenerRun = async function (job, post) {
     let t = pick || byChat(id) || (chat.group ? named(norm(title), true)
       : permanent && named(known[id]) || named(chat.user));
     if (pick && !chat.group) t = null;
-    if (!chat.group && known[id] !== chat.user && (chat.user || permanent && !(id in known))) {
+    if (!chat.group && known[id] !== chat.user && (chat.user || permanent && !(id in known) && header())) {
       if (t && permanent && norm(t.name) !== chat.user) post({ t: 'renamed', key: t.key, user: chat.user });
       known[id] = chat.user;
       post({ t: 'learn', id, user: chat.user });
     }
-    if (!t) return;
+    if (!t) return useful++;
     const after = rows().map(knownFriend).find((o) => o && o !== t);   // a guess, only for the app's screen
     post({ t: 'next', key: t.key, after: after ? after.key : '' });
     await sleep(Math.max(0, lastSend + job.paceMs - Date.now()));
-    const stillOpen = () => { const h = $(HEADER); return (title ? isOpen(id) !== false : isOpen(id)) && !!h && (chat.group || userIn(h) === chat.user) && norm(h.textContent).includes(norm(title)); };
+    // A username that is not there says nothing as long as the ID is right.
+    const stillOpen = () => { const user = userIn(header()); return shown(id, title) && (chat.group || user === chat.user || !user && !!isOpen(id)); };
     const [status, error] = stillOpen() ? await deliver(t, stillOpen) : ['error', 'Chat changed before sending'];
     lastSend = Date.now();
+    if (/not found/.test(error)) { useless++; late = null; found = marks(); } else useful++;
     // The same person may be on the list twice, once found and once typed in. One message is enough.
     const same = (o) => o.chat === id || !!chat.user && isNamed(o, chat.user, false);
     for (const o of [t, ...[...pending.values()].filter((o) => o !== t && same(o))]) {
@@ -532,5 +551,10 @@ window.feenerRun = async function (job, post) {
   log('Opened ' + opened + ' chats');
   if (job.scan) await scan().catch((e) => log('Could not read the streaks: ' + e.message));   // never spoils a finished run
   if (job.groups && job.groups.length) await oldNames().catch((e) => log('Could not look at the groups: ' + e.message));
+  // Several chats and not one of them could be used: TikTok has changed its page, unless the last one only took longer.
+  if (useless > 2 && !useful && !(late && await until(late, 15000))) {
+    log('TikTok changed its page. ' + found);
+    return post({ t: 'done', opened, error: 'changed' });
+  }
   post({ t: 'done', opened });
 };

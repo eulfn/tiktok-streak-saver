@@ -802,7 +802,7 @@ class MainActivity : Activity() {
     /** The system installer reports back here, first of all to ask the user for confirmation. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action != INSTALL_RESULT) return
+        if (intent.action != INSTALL_RESULT) return checkForUpdate(quiet = true)   // the notification about a new version was tapped
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let(::startActivity)
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}

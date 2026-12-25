@@ -46,8 +46,13 @@ const oldDriver = (job) => {
   setTimeout(go, 3000);`;
 };
 
-let n = 0, mode = '';
-function run(driver, query, job) {
+let n = 0, mode = '', free = 4;   // pages open at the same time
+const waiting = [];
+async function run(...page) {
+  if (free) free--; else await new Promise((go) => waiting.push(go));
+  try { return await open(...page); } finally { const go = waiting.shift(); go ? go() : free++; }
+}
+function open(driver, query, job) {
   const file = join(work, `${n++}.html`);
   const report = `window.report = (o) => { const p = document.createElement('pre'); p.id = 'result'; p.textContent = 'RESULT' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))) + 'END'; document.body.appendChild(p); };`;
   writeFileSync(file, `${mock}<script>${report}</script><script>${driver(job).replaceAll('</script', '<\\/script')}</script>`);
@@ -353,6 +358,50 @@ const tests = {
     const r = await run(newDriver, q, job([9, 19].map((i) => ({ ...grp(i), chat: '7:2:' + i, ifQuiet: true }))));
     assert.deepEqual(r.sent.map((s) => s.to), ['Group 19']); assert.equal(r.results['g9'] ?? r.results['Group 9'], 'quiet');
   },
+  async 'a header without any mark stops nobody'() {
+    const r = await run(newDriver, 'chats=20&nohead', job([dm(2), dm(4), dm(15), grp(9)], { known: mode ? learnedFor(20) : {} }));
+    assert.deepEqual(r.sent.map((s) => s.to).sort(), ['Group 9', 'user_15', 'user_2', 'user_4']); assert.equal(r.opened, 4);
+    assert.deepEqual(r.learned, mode ? {} : { '0:1:2': 'user_2', '0:1:4': 'user_4', '0:1:15': 'user_15' }); assert.equal(r.done.error, undefined);
+  },
+  async 'a missing header does not make the app forget or invent usernames'() {
+    const r = await run(newDriver, 'chats=20&nohead&nousers', job([{ ...dm(4), chat: '0:1:4' }, { ...dm(5), chat: '0:1:5' }], { known: { '0:1:4': 'user_4' } }));
+    assert.equal(r.sent.length, 2); assert.deepEqual(r.learned, {}); assert.equal(r.renamed, undefined);
+  },
+  async 'where the ID and the name contradict each other, nothing is sent'() {
+    const r = await run(newDriver, 'chats=20&wrongname', job([dm(4), grp(9)], { known: learnedFor(20) }));
+    assert.equal(r.sent.length, 0); assert.match(r.results.user_4, /did not open/);
+  },
+  async 'nobody gets the message of somebody else while the page still shows the chat before'() {
+    const people = [2, 4, 15].map((i) => ({ ...dm(i, 'for ' + i), chat: '0:1:' + i })), right = ['user_15 for 15', 'user_2 for 2', 'user_4 for 4'];
+    await Promise.all(['', '&nohead', '&names=90000', '&names=90000&nohead'].flatMap((q) => [{}, learnedFor(20)].map(async (known) => {
+      const r = await run(newDriver, 'chats=20&early&open=1400' + q, job(people, { known, paceMs: 0 }));
+      assert.deepEqual(r.sent.map((s) => s.to + ' ' + s.text).sort(), right, q); assert.equal(r.renamed, undefined, q);
+      for (const [id, user] of Object.entries(r.learned)) assert.equal(user, 'user_' + id.split(':')[2], q);
+    })));
+  },
+  async 'a name that fits already before TikTok has switched is not trusted'() {
+    const people = (...ids) => ids.map((i) => ({ ...dm(i, 'for ' + i), chat: '0:1:' + i }));
+    const [same, part] = await Promise.all([['&dup=3,7', people(3, 7)], ['', people(10, 1)]].map(([q, list]) => run(newDriver, 'chats=20&early&open=1400&users=90000' + q, job(list, { paceMs: 0 }))));
+    assert.deepEqual(same.sent.map((s) => s.to + ' ' + s.text).sort(), ['user_3 for 3', 'user_7 for 7']); assert.deepEqual(same.learned, { '0:1:3': 'user_3', '0:1:7': 'user_7' });
+    assert.deepEqual(part.sent.map((s) => s.to + ' ' + s.text).sort(), ['user_1 for 1', 'user_10 for 10']); assert.equal(same.renamed, undefined);
+  },
+  async 'a chat ID further away from the message box is still found'() {
+    const r = await run(newDriver, 'chats=20&nohead&deep=30&fail=user_4', job([dm(4), dm(6)], { known: learnedFor(20) }));
+    assert.match(r.results.user_4, /rejected/); assert.equal(r.results.user_6, 'sent');
+  },
+  async 'when nothing can be recognised, the app hears it and the report names no names'() {
+    await Promise.all(['blank', 'nobox', 'wrongname'].map(async (q) => {
+      const r = await run(newDriver, 'chats=20&' + q, job([dm(2), dm(4), dm(15)], { known: learnedFor(20) }));
+      assert.equal(r.done.error, 'changed', q); assert.equal(r.sent.length, 0); assert.ok(Object.values(r.results).every((x) => x.startsWith('error')), q); assert.ok(r.gap < 30000, r.gap + ' ms without a word');
+      const line = r.logs.find((l) => l.startsWith('TikTok changed'));
+      assert.match(line, q === 'wrongname' ? /ID readable.*message box 1/ : q === 'nobox' ? /ID readable.*message box 0/ : /ID not readable.*header 0.*message box 0/);
+      assert.doesNotMatch(r.logs.join(), /Nick|user_|Group|Somebody|Streak|hello|\d:\d/);
+    }));
+  },
+  async 'a slow page or two closed chats are not taken for a changed page'() {
+    const [slow, two] = await Promise.all([run(newDriver, 'chats=20&open=9000', job([dm(2), dm(4), dm(15)], { known: learnedFor(20) })), run(newDriver, 'chats=20&blank', job([dm(2), dm(4)], { known: learnedFor(20) }))]);
+    for (const r of [slow, two]) { assert.equal(r.done.error, undefined); assert.match(r.results.user_4, /did not open/); }
+  },
   async 'dry run sends nothing'() {
     const r = await run(newDriver, 'chats=20', job([dm(4), dm(6)], { dryRun: true }));
     assert.equal(r.sent.length, 0); assert.equal(r.results.user_4, 'dry');
@@ -367,11 +416,10 @@ const tests = {
 let failedCount = 0;
 const only = process.argv.includes('--bench') ? [] : Object.entries(tests).filter(([name]) => name.includes(process.argv[2] || ''));   // node engine-test.mjs streak
 // Everything twice: with the usernames in the list, and as if TikTok had taken them out.
-for (mode of ['', '&nousers']) await Promise.all([0, 1, 2].map(async (w) => {
-  for (let k = w; k < only.length; k += 3) {
-    const [name, fn] = only[k];
-    try { await fn(); console.log('ok   ' + name); } catch (e) { failedCount++; console.log('FAIL ' + name + mode + '\n     ' + e.message.split('\n').slice(0, 6).join('\n     ')); }
-  }
+// PAGE=new or PAGE=old runs only one of the two, so that both can run at the same time.
+for (mode of { new: [''], old: ['&nousers'] }[process.env.PAGE] || ['', '&nousers']) await Promise.all(only.map(async ([name, fn]) => {
+  const t0 = Date.now();
+  try { await fn(); console.log('ok   ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)'); } catch (e) { failedCount++; console.log('FAIL ' + name + mode + '\n     ' + e.message.split('\n').slice(0, 6).join('\n     ')); }
 }));
 mode = '';
 

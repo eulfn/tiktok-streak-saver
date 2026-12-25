@@ -26,6 +26,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * Opens TikTok's chat page once, does one job, then stops: [SEND] messages the due friends, [CHECK] is the evening look at who
@@ -195,7 +196,24 @@ class StreakService : Service() {
                 "login" -> finish(LOGIN)
                 "captcha" -> finish("TikTok is asking for a captcha. Open Login in the app to solve it")
                 "nochats" -> restart("Chat list did not load")
+                "changed" -> repair()
                 else -> restart(e)
+            }
+        }
+    }
+
+    /** TikTok's page is no longer the one Feener knows. A newer Feener may know it, so the user hears about one now and not only at the next daily look. */
+    private fun repair() {
+        val mine = generation
+        thread {
+            val update = runCatching { Updater.check() }.getOrNull()
+            main.post {
+                if (mine != generation) return@post
+                if (update != null) {
+                    store.prefs.edit().remove("update_checked").apply()   // so that the app offers it as soon as it is opened
+                    alert(1004, "Feener ${update.version} is here", "It may fix what TikTok changed.")
+                }
+                finish(CHANGED)
             }
         }
     }
@@ -394,6 +412,7 @@ class StreakService : Service() {
         private const val OFFLINE = "No internet connection"
         private const val LOGIN = "TikTok login required"
         private const val STOPPED = "Stopped by user"
+        private const val CHANGED = "TikTok changed its page"
         private const val PACE_MS = 3000
         private const val SERVICE_CHANNEL = "streak_service_channel"
         private const val STATUS_CHANNEL = "streak_status_channel"
@@ -425,6 +444,8 @@ class StreakService : Service() {
             error == OFFLINE -> "No internet at that time"
             error == LOGIN -> "TikTok logged you out"
             error == STOPPED -> "You stopped me"
+            error == CHANGED -> CHANGED
+            "Message box" in error || "Send button" in error -> "I could not write in this chat"
             "not found" in error -> "Not found in your chats"
             "rejected" in error -> "TikTok refused the message"
             "confirm" in error || "while sending" in error -> "Maybe sent, please check"

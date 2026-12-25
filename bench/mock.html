@@ -17,6 +17,9 @@
   ?received ends messages in "received", the state after "succeeded", as 3 of 14 real ones did.
   Trouble while sending: ?draft leaves old text in the box, ?cut=n keeps only n letters of what is typed, ?jump opens
   another chat during typing, and ?echo has the friend send the same text at the same moment.
+  TikTok changing its page: ?nohead leaves out every mark of the header, ?nobox those of the message box, ?blank both and the
+  IDs, ?deep=n puts the IDs n levels up, and ?wrongname shows another name. ?early switches the ID at once and the rest after
+  ?open=ms, as the live page did on 2026-12-25 (0.2 to 1.4 s).
 -->
 <style>
   #list { height: 720px; overflow-y: auto; position: relative; width: 320px }
@@ -100,7 +103,12 @@
   if (q.has('steps')) chats.forEach(function (c) { if (!c.all) history(c.id, '-x9 b'); });
   before.forEach(function (i) { written(chats[i]); });
   var plain = q.has('plain');
-  var react = function (el, state) { if (!plain) el.__reactFiber$mock = { memoizedState: { memoizedState: { current: state }, next: null }, return: null }; };
+  var react = function (el, state, levels) {
+    var f = { memoizedState: { memoizedState: { current: state }, next: null }, return: null };
+    for (; levels > 0; levels--) f = { memoizedState: null, return: f };
+    if (!plain) el.__reactFiber$mock = f;
+  };
+  var blank = q.has('blank'), nohead = blank || q.has('nohead'), nobox = blank || q.has('nobox'), deep = num('deep', 0);
   var failFor = q.get('fail');           // this user's messages end in a failed state
   var silent = q.has('silent');          // the page never renders any chat
 
@@ -140,23 +148,25 @@
   function open(chat) {
     mock.opened.push(chat.id);
     mock.current = chat;
+    if (q.has('early')) panel.querySelectorAll('.header, .header p, [contenteditable]').forEach(function (el) { react(el, chat.conv); });
     setTimeout(function () { if (mock.current === chat) renderPanel(chat); }, openDelay);
   }
 
   function renderPanel(chat) {
     panel.innerHTML = '<div></div><div id="msgs"></div>' +
-      '<div class="DraftEditor-root"><div class="DraftEditor-editorContainer"><div contenteditable="true" role="textbox"></div></div></div>' +
+      '<div class="' + (nobox ? 'x1' : 'DraftEditor-root') + '"><div><div contenteditable="true"' + (nobox ? '' : ' role="textbox"') + '></div></div></div>' +
       '<div><svg data-e2e="message-send"></svg></div>';   // an SVG on the live page too: it has no click()
     var header = panel.firstChild;
     header.innerHTML = '<a><p></p></a>';
-    header.querySelector('p').textContent = chat.title;
+    header.className = 'header';
+    header.querySelector('p').textContent = q.has('wrongname') ? 'Somebody else' : chat.title;
     if (!chat.group) header.firstChild.setAttribute('href', '/@' + chat.user);
-    if (!plain && !chat.group) { var id = document.createElement('p'); id.setAttribute('data-e2e', 'chat-uniqueid'); id.textContent = '@' + chat.user; header.firstChild.appendChild(id); }
+    if (!plain && !nohead && !chat.group) { var id = document.createElement('p'); id.setAttribute('data-e2e', 'chat-uniqueid'); id.textContent = '@' + chat.user; header.firstChild.appendChild(id); }
     // Up to 2026-12-23 the header had a name of its own. Since then only the friend's name in it has one.
-    if (q.has('nousers')) { header.setAttribute('data-e2e', 'chat-header'); header.className = 'DivChatHeader'; }
+    if (nohead) ;
+    else if (q.has('nousers')) { header.setAttribute('data-e2e', 'chat-header'); header.className = 'header DivChatHeader'; }
     else header.querySelector('p').setAttribute('data-e2e', 'dm-new-chat-nickname');
-    react(header, chat.conv);
-    react(panel.querySelector('[contenteditable]'), chat.conv);
+    if (!blank) [header, header.querySelector('p'), panel.querySelector('[contenteditable]')].forEach(function (el) { react(el, chat.conv, deep); });
     chat.msgs.forEach(bubble);
     var box = panel.querySelector('[contenteditable]');
     if (q.has('draft')) box.textContent = 'unfinished';
@@ -174,7 +184,7 @@
     var b = document.createElement('div');
     b.setAttribute('data-e2e', 'dm-new-chat-item');
     b.className = plain && m.failed ? 'DivMessage DivSendFailed' : 'DivMessage';
-    react(b, m);
+    react(b, m, Math.min(deep, 12));
     b.textContent = m.text;
     document.getElementById('msgs').appendChild(b);
   }

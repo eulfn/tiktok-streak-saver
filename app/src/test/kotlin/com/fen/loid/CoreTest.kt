@@ -277,6 +277,12 @@ class CoreTest {
         assertEquals(0, Dates.fromTicks(0))
     }
 
+    @Test fun `what went wrong is said in the right words`() {
+        assertEquals("I could not write in this chat", StreakService.plain("Message box not found")); assertEquals("I could not write in this chat", StreakService.plain("Send button not found"))
+        assertEquals("Not found in your chats", StreakService.plain("User not found in chat list")); assertEquals("The chat did not open", StreakService.plain("Chat did not open"))
+        assertEquals("TikTok changed its page", StreakService.plain("TikTok changed its page"))
+    }
+
     @Test fun `version comparison`() {
         assertTrue(Updater.newer("5.0.0", "4.1.0")); assertTrue(Updater.newer("4.10.0", "4.9.9"))
         assertFalse(Updater.newer("4.1.0", "4.1.0")); assertFalse(Updater.newer("4.0.9", "4.1.0")); assertFalse(Updater.newer("", "4.1.0"))
